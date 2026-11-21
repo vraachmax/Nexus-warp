@@ -6,6 +6,9 @@ for cmd in ip wg ping curl python3; do
   command -v "$cmd" >/dev/null || { echo "ERROR: missing $cmd" >&2; exit 1; }
 done
 root=$(mktemp -d)
+# Ubuntu 26.04 AppArmor profile for wg permits key reads from /etc/wireguard only.
+keydir="/etc/wireguard/nexus-e2e-$"
+install -d -m 0700 "$keydir"
 ns_c="nxclient-$$"
 ns_s="nxserver-$$"
 veth_c="nxc-$$"
@@ -16,7 +19,7 @@ cleanup() {
   if [[ -n "$http_pid" ]]; then kill "$http_pid" 2>/dev/null || true; wait "$http_pid" 2>/dev/null || true; fi
   ip netns delete "$ns_c" >/dev/null 2>&1 || true
   ip netns delete "$ns_s" >/dev/null 2>&1 || true
-  rm -rf -- "$root"
+  rm -rf -- "$root" "$keydir"
 }
 trap cleanup EXIT
 umask 077
@@ -34,22 +37,16 @@ ip -n "$ns_s" link set "$veth_s" up
 ip -n "$ns_c" link add wg0 type wireguard
 ip -n "$ns_s" link add wg0 type wireguard
 echo "PHASE: generate ephemeral peer keys"
-wg genkey > "$root/client.key"
-wg genkey > "$root/server.key"
-client_pub=$(wg pubkey < "$root/client.key")
-server_pub=$(wg pubkey < "$root/server.key")
-echo "PHASE: set client peer key"
-ip netns exec "$ns_c" sh -c 'printf "Namespace uid=%s\n" "$(id -u)"; stat -c "Key mode=%a owner=%u" "$1"; head -c 0 "$1" && echo "Key path read test OK"' sh "$root/client.key"
-if ! ip netns exec "$ns_c" strace -f -e trace=openat -o "$root/wg-open.log" \
-  wg set wg0 listen-port 51820 private-key /dev/stdin \
-  peer "$server_pub" allowed-ips 0.0.0.0/0 endpoint 172.31.251.2:51821 < "$root/client.key"; then
-  echo "DEBUG: wg open failures (paths and errno only, no secret bytes)"
-  grep -E 'EACCES|EPERM' "$root/wg-open.log" | tail -12 || true
-  exit 1
-fi
+wg genkey > "$keydir/client.key"
+wg genkey > "$keydir/server.key"
+client_pub=$(wg pubkey < "$keydir/client.key")
+server_pub=$(wg pubkey < "$keydir/server.key")
+echo "PHASE: set client peer key (AppArmor-approved path)"
+ip netns exec "$ns_c" wg set wg0 listen-port 51820 private-key "$keydir/client.key" \
+  peer "$server_pub" allowed-ips 0.0.0.0/0 endpoint 172.31.251.2:51821
 echo "PHASE: set server peer key"
-ip netns exec "$ns_s" wg set wg0 listen-port 51821 private-key /dev/stdin \
-  peer "$client_pub" allowed-ips 10.200.0.2/32 < "$root/server.key"
+ip netns exec "$ns_s" wg set wg0 listen-port 51821 private-key "$keydir/server.key" \
+  peer "$client_pub" allowed-ips 10.200.0.2/32
 echo "PHASE: configure tunnel interfaces"
 ip -n "$ns_c" addr add 10.200.0.2/30 dev wg0
 ip -n "$ns_s" addr add 10.200.0.1/30 dev wg0

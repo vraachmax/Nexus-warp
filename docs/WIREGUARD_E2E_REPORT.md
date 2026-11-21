@@ -25,3 +25,7 @@ The passive command reads local WireGuard/routing state only. The active command
 A mandatory GitHub Actions job now runs `sudo bash scripts/tests/wireguard-netns-e2e.sh` on disposable Ubuntu with root networking. It creates two isolated Linux network namespaces joined over a virtual Ethernet underlay, generates ephemeral WireGuard keys, performs a **real kernel WireGuard handshake**, runs ICMP and HTTP over the tunnel, and checks detection of **simulated IPv4 and IPv6 bypass routes**. It tests that HTTP fails in the *isolated test namespace* after the tunnel is taken down. The keys are not logged or committed.
 
 **Scope:** this is not an external VPS test. The `203.0.113.77` HTTP endpoint lives in the server namespace. Production DNS resolver paths, live IPv6 internet, reconnect and host kill-switch behavior remain **unverified**.
+
+## Linux CI compatibility note
+
+On Ubuntu 26.04, the `wg` utility is restricted by AppArmor to read key/config files under `/etc/wireguard/`. The initial CI test failed with `fopen: Permission denied` because ephemeral keys were stored in `/tmp` or passed via `/dev/stdin`. The integration test now uses a temporary per-run `0700` directory below `/etc/wireguard` and `0600` files and deletes it during teardown. We do **not** disable AppArmor, change global security profiles or publish key content. Reference: https://www.mail-archive.com/ubuntu-bugs@lists.ubuntu.com/msg6274314.html
