@@ -44,5 +44,6 @@ SH
     esac
   done
 done
+(cd scripts/windows-sandbox && zip -q -9 -r "$OLDPWD/release/NEXUS-Windows-Sandbox-Pilot.zip" Start-NexusSandbox.cmd Start-NexusSandbox.ps1 guest-mock-agent.ps1 guest-mcp-mock.ps1 README_RU.md)
 (cd release && sha256sum NEXUS-*.zip NEXUS-*.tar.gz > SHA256SUMS)
 cat release/SHA256SUMS

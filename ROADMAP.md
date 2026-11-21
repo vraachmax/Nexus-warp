@@ -1,7 +1,7 @@
 # NEXUS Connect — Roadmap / Дорожная карта
 
 **Дата актуализации:** 2026-11-22  
-**Исходное состояние:** `v0.5.1-preview.1` (experimental prerelease, WireGuard kernel E2E PASS)  
+**Исходное состояние:** `v0.5.2-preview.1` (experimental prerelease, Windows Sandbox pilot)  
 **Репозиторий:** `vraachmax/Nexus-warp`  
 **Продуктовая стратегия:** программный продукт в первую очередь; устройство на OpenWrt — после проверки спроса и безопасности.
 
@@ -41,6 +41,16 @@
 - Отдельный сценарий и необязательная диагностика: [Windows-first testing](docs/WINDOWS_FIRST_TESTING_RU.md); задача GitHub Issues для работы с VPN-конкурентами.
 
 **Что НЕ нужно делать сейчас:** покупать VPS только ради проверки совместимости со сторонними VPN; покупать подписку Claude Code; устанавливать Linux как основную ОС; отключать защиту Windows ради «зелёной галочки».
+
+### Windows Pro offline sandbox pilot — 0.5.2
+
+- [x] Реализован безопасный `.wsb`-генератор, отключающий сеть, буфер, аудио/видео, принтер и GPU; единственный mount — тестовая папка read-only.
+- [x] Подготовлен исполняемый mock terminal/MCP тест для гостя и проба изоляции искусственного host-only sentinel.
+- [x] Пакет и автоматическая проверка структуры WSB через GitHub Actions Windows runner.
+- [ ] **Настоящий Windows Sandbox запуск и результат изоляции на пользовательском Windows Pro** пока не подтверждены. Нужна функция Windows Sandbox и включённая виртуализация.
+- [ ] Реальный Claude Code + MCP и использование стороннего VPN внутри Sandbox — отдельные gate; онлайн-доступ пока отключён.
+
+[Windows Pro Sandbox Pilot](scripts/windows-sandbox/README_RU.md) · [Issue #7](https://github.com/vraachmax/Nexus-warp/issues/7).
 
 ## 1. Стратегия и принципы
 
