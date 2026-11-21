@@ -1,0 +1,69 @@
+name: NEXUS CI and preview packages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Bootstrap source bundle (initial import only)
+        if: ${{ hashFiles('go.mod') == '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f source-import/nexus-connect.tar.xz.b64
+          base64 -d source-import/nexus-connect.tar.xz.b64 > /tmp/nexus-source.tar.xz
+          tar -tJf /tmp/nexus-source.tar.xz | grep -vE '^([./[:alnum:]_+.-]+/)*[[:alnum:]_+.-]+$' && { echo 'Invalid paths in source bundle'; exit 1; } || true
+          tar -xJf /tmp/nexus-source.tar.xz
+          test -f go.mod
+          test -f scripts/build-packages.sh
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'chore: unpack NEXUS 0.5 source tree' || true
+          git push origin HEAD:main
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Unit tests, static checks
+        run: |
+          go test ./...
+          go vet ./...
+          go test -race ./...
+          node --test extension/tests/*.test.mjs
+          node --check web/app.js
+      - name: Build distributable files
+        run: bash scripts/build-packages.sh
+      - name: Upload CI artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-0.5-preview-packages
+          path: |
+            release/NEXUS-*.zip
+            release/NEXUS-*.tar.gz
+            release/SHA256SUMS
+          retention-days: 30
+      - name: Publish prerelease with standalone downloads
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag='v0.5.0-preview.1'
+          gh release view "$tag" >/dev/null 2>&1 && { echo 'Preview release already exists'; exit 0; }
+          gh release create "$tag" \
+            release/NEXUS-*.zip release/NEXUS-*.tar.gz release/SHA256SUMS \
+            --title 'NEXUS Connect 0.5 preview (experimental)' \
+            --notes-file packaging/START_RU.md \
+            --prerelease \
+            --target "$(git rev-parse HEAD)"
