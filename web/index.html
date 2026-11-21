@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>NEXUS Connect | Network Control</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<div class="layout">
+ <aside class="sidebar">
+  <div class="brand"><div class="brand-icon">N</div><div><strong>NEXUS</strong><small>CONNECT / PREVIEW 0.4</small></div></div>
+  <div class="nav-active"><span class="navdot"></span> Панель управления</div><a class="nav-link" href="#privacy">🛡 Privacy Shield</a><a class="nav-link" href="#desktop">▣ Desktop Shield</a>
+  <div class="sidebar-bottom"><div class="mini-label">NETWORK STATUS</div><div class="state"><span id="light" class="orb"></span><span id="sideStatus">Проверяем WireGuard</span></div><p>Ваши ключи и конфигурации остаются на этом компьютере. Управление доступно только локально.</p></div>
+ </aside>
+ <main>
+  <header><span class="eyebrow">SECURE NETWORK / MVP</span><span class="top-tag">LOCAL DASHBOARD</span></header>
+  <div class="hero"><div><h1>Ваш трафик.<br><em>Ваши правила.</em></h1><p>Управляйте зашифрованными туннелями WireGuard через собственный сервер.</p></div><div class="hero-art"><div class="outer-ring"><div class="inner-ring"><span>N</span></div></div></div></div>
+  <div class="stats"><div class="stat"><span>СОСТОЯНИЕ</span><strong id="statState">Загрузка...</strong></div><div class="stat"><span>ПРОФИЛИ</span><strong id="statProfiles">—</strong></div><div class="stat"><span>ОПЕРАЦИОННАЯ СИСТЕМА</span><strong id="statOS">—</strong></div></div>
+  <div id="notice" class="notice hidden" role="alert"></div>
+  <section><div class="section-head"><div><span class="eyebrow">01 / CONNECTIONS</span><h2>Ваши подключения</h2></div><button id="refresh" class="btn subtle">↻ Обновить</button></div><div id="profiles" class="profiles"><div class="empty">Пока нет профилей. Создайте первый сервер ниже.</div></div></section>
+  <div class="two-col"><section class="pane"><span class="eyebrow">02 / SELF HOSTED</span><h2>Создать свою сеть</h2><p class="muted">Создадим настоящие криптографические ключи и два профиля: для вашего сервера и устройства.</p><form id="createForm"><label>Название подключения<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" value="nexus1" autocomplete="off"></label><label>IP или домен вашего VPS<input name="host" required placeholder="vpn.example.com" autocomplete="off"></label><label>UDP-порт<input name="port" type="number" min="1" max="65535" value="51820" required></label><button class="btn primary" type="submit">Создать ключи и конфигурации →</button></form></section>
+  <section class="pane"><span class="eyebrow">03 / EXISTING TUNNEL</span><h2>Импортировать профиль</h2><p class="muted">Есть готовый WireGuard-конфиг? Загрузите его в локальный каталог.</p><form id="importForm"><label>Название подключения<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" placeholder="myvpn" autocomplete="off"></label><label>Конфигурация WireGuard<textarea name="config" rows="7" required placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = ...&#10;&#10;[Peer]&#10;PublicKey = ..."></textarea></label><button class="btn outline" type="submit">Импортировать профиль</button></form></section></div>
+  <section id="privacy" class="pane privacy-panel"><div class="section-head"><div><span class="eyebrow">04 / PRIVACY SHIELD</span><h2>Защита даже с другим VPN</h2></div><span class="privacy-pill">НЕ НУЖНА ПОДПИСКА</span></div>
+    <p class="muted">Отдельное расширение NEXUS Shield работает в Chromium-браузере независимо от WireGuard или нашего приложения. Управляет ограничениями WebRTC и геолокации, а также помогает проверить сигналы браузера.</p>
+    <div class="privacy-grid"><div><span>Часовой пояс браузера</span><strong id="privacyTimeZone">—</strong></div><div><span>Языки браузера</span><strong id="privacyLanguages">—</strong></div><div><span>Разрешение геопозиции этой панели</span><strong id="privacyGeo">—</strong></div></div>
+    <p class="muted">Показаны только локальные сигналы этой вкладки, не результат для других сайтов. Никаких данных на сервер NEXUS не отправляется. Само приложение не меняет IP, часовой пояс или настройки другого VPN.</p>
+    <p class="muted"><b>Установка:</b> откройте ZIP-архив NEXUS Connect, распакуйте <code>extension/privacy-shield</code>, в Chrome откройте <code>chrome://extensions</code> → «Режим разработчика» → «Загрузить распакованное». Подробности в <code>docs/PRIVACY_SHIELD_RU.md</code>.</p>
+  </section>
+  <section id="desktop" class="pane desktop-panel">
+    <div class="section-head"><div><span class="eyebrow">05 / DESKTOP SHIELD</span><h2>Защита нативных приложений и MCP</h2></div><span class="privacy-pill">ИЗОЛЯЦИЯ</span></div>
+    <p class="muted">Отдельный запуск программы в ограниченной среде. Доступ к диску, сети и системным сервисам выдаётся только в рамках песочницы. Не перехватывает и не ограничивает программы, уже запущенные вне неё.</p>
+    <div class="desktop-grid">
+      <div class="desktop-tile"><span>Текущая система</span><strong id="desktopOS">Проверяем…</strong></div>
+      <div class="desktop-tile"><span>Механизм защиты</span><strong id="desktopMode">—</strong></div>
+      <div class="desktop-tile"><span>Реальная готовность</span><strong id="desktopReady">—</strong></div>
+    </div>
+    <p class="muted" id="desktopNetwork">—</p>
+    <div class="desktop-actions"><button id="desktopRefresh" class="btn subtle" type="button">↻ Проверить возможности</button><button id="desktopWSB" class="btn outline" type="button">Скачать Windows Sandbox (.wsb)</button></div>
+    <div class="desktop-warning"><b>Важно:</b> в режиме с интернетом приложение всё ещё может передать IP, сетевые данные, информацию из открытых файлов или данные аккаунта. Любые разрешения, ранее выданные реальному процессу, NEXUS не отзывает.</div>
+    <details><summary>Как безопасно запускать MCP на Linux</summary>
+      <p class="muted">Скачайте бинарник <code>nexus-shield-linux-amd64</code> из папки <code>dist</code>, установите <code>bwrap</code>. Затем запускайте MCP-сервер как дочерний процесс, а не выдавайте ему весь диск.</p>
+      <pre>nexus-shield launch --workspace=/путь/к/проекту -- /usr/bin/node /workspace/server.js</pre>
+      <p class="muted">По умолчанию сеть отключена, рабочая папка доступна только для чтения. Для MCP с доступом к интернету существует явный флаг <code>--online</code>, но это ослабляет защиту.</p>
+    </details>
+    <details><summary>Protected AI Workspace 0.4: Claude Code с отдельным диском</summary>
+      <p class="muted">На Linux подготовьте отдельную копию проекта (секреты и ссылки на файлы вне проекта пропускаются). Только эта копия будет доступна терминальному Claude и его дочерним локальным MCP. Приложение и проект надо запускать внутри песочницы.</p>
+      <pre>nexus-shield workspace-prepare --source=/home/user/my-app --output=/home/user/nexus-my-app
+nexus-shield workspace-run --bundle=/home/user/nexus-my-app -- /usr/bin/env
+nexus-shield workspace-changes --bundle=/home/user/nexus-my-app</pre>
+      <p class="muted">Для Claude Code потребуется отдельная установка и авторизация внутри среды, а также явное разрешение сети. В режиме онлайн NEXUS 0.4 ещё не ограничивает исходящий IP/DNS и не гарантирует приватность региона. Windows/macOS: полноценный VM launcher ещё не реализован. Подробности: docs/PROTECTED_AI_WORKSPACE_RU.md.</p>
+    </details>
+  </section>
+  <section id="result" class="pane result hidden"><div class="section-head"><div><span class="eyebrow">SERVER CONFIG GENERATED</span><h2>Конфигурация сервера</h2></div><button id="copyServer" class="btn subtle">Копировать</button></div><p class="muted">Это секрет: содержит приватный ключ сервера. Перенесите файл на свой VPS по защищённому каналу и настройте NAT по инструкции README.</p><pre id="serverConf"></pre></section>
+  <footer><span>NEXUS CONNECT · EARLY MVP</span><span>Продукт не гарантирует доступ к сторонним сервисам и защиту от блокировки их аккаунтов.</span></footer>
+ </main>
+</div>
+<script src="/app.js" defer></script>
+</body>
+</html>

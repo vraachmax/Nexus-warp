@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "NEXUS Privacy Shield",
+  "short_name": "NEXUS Shield",
+  "version": "0.2.0",
+  "description": "Локальная защита браузера: контроль WebRTC и разрешений геолокации независимо от VPN.",
+  "minimum_chrome_version": "96",
+  "permissions": ["privacy", "contentSettings", "storage"],
+  "optional_host_permissions": ["https://ipwho.is/*"],
+  "action": {
+    "default_title": "NEXUS Privacy Shield",
+    "default_popup": "popup.html"
+  }
+}

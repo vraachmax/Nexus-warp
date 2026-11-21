@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>NEXUS Privacy Shield</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<div class="app">
+  <header class="header"><div class="mark">N</div><div><div class="brand">NEXUS <span>SHIELD</span></div><div class="subbrand">PRIVACY MODULE · 0.2</div></div><div class="status-dot" id="dot"></div></header>
+  <div class="hero"><div class="eyebrow">Независимо от VPN</div><h1>Приватность<br><em>под контролем.</em></h1><p>Работает и с чужим VPN, и вообще без него. Не изменяет ваш IP-адрес.</p></div>
+  <div id="message" class="message hidden" role="status"></div>
+  <div class="section-title">ЗАЩИТА В БРАУЗЕРЕ</div>
+  <div class="setting"><div class="setting-text"><strong>Ограничить WebRTC</strong><small>Запретить прямой UDP-трафик WebRTC вне настроенного прокси. Возможны проблемы со звонками.</small></div><label class="switch"><input type="checkbox" id="webrtc" aria-label="Ограничить WebRTC"><span class="slider"></span></label></div>
+  <div class="setting"><div class="setting-text"><strong>Запретить геолокацию сайтам</strong><small>Установить общий запрет запросов геопозиции в Chrome. Может повлиять на карты и доставку.</small></div><label class="switch"><input type="checkbox" id="geo" aria-label="Запретить геолокацию"><span class="slider"></span></label></div>
+  <div class="section-title">СИГНАЛЫ, КОТОРЫЕ МОЖЕТ ВИДЕТЬ САЙТ</div>
+  <div class="signals">
+    <div><span>Часовой пояс браузера</span><strong id="timezone">—</strong></div>
+    <div><span>Язык браузера</span><strong id="language">—</strong></div>
+    <div><span>WebRTC</span><strong id="webrtc-state">—</strong></div>
+    <div><span>Геопозиция сайтов*</span><strong id="geo-state">—</strong></div>
+  </div>
+  <p class="note">* Общая политика браузера. Отдельные разрешения сайтов и системные приложения нужно проверять отдельно.</p>
+  <div class="section-title">ПРОВЕРКА ВНЕШНЕГО IP · ПО ЖЕЛАНИЮ</div>
+  <button id="probe" class="button primary">Проверить публичный IP и страну</button>
+  <div id="ip-result" class="ip-result hidden" aria-live="polite"></div>
+  <p class="note">Только после нажатия отправим запрос на <b>ipwho.is</b>. Сервис увидит IP, с которого к нему подключён браузер. Результат не сохраняется.</p>
+  <button id="revoke" class="button small">Отозвать доступ к ipwho.is</button>
+  <footer>Ничего не отправляем на серверы NEXUS · Нет гарантии доступа к регионально ограниченным сервисам.</footer>
+</div>
+<script type="module" src="popup.mjs"></script>
+</body>
+</html>
