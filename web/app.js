@@ -16,11 +16,13 @@ const setBusy = (form, busy) => { const btn = form.querySelector('button[type=su
 async function refresh() {
   const status = await request('/api/status');
   const active = status.profiles.filter(p => p.connected).length;
-  $('#statState').textContent = active ? `${active} активно` : 'Отключено';
+  const handshakes = status.profiles.filter(p => p.handshakeState === 'recent').length;
+  $('#statState').textContent = handshakes ? `${handshakes} обмен ключами` : active ? `${active} без подтверждения` : 'Отключено';
   $('#statProfiles').textContent = String(status.profiles.length);
   $('#statOS').textContent = status.platform.toUpperCase();
-  $('#sideStatus').textContent = active ? 'Туннель поднят' : 'Туннель неактивен';
-  $('#light').classList.toggle('on', active > 0);
+  $('#sideStatus').textContent = handshakes ? 'Ключи обменяны · интернет и утечки не проверены' : active ? 'Интерфейс поднят · соединение не доказано' : 'Туннель неактивен';
+  // Never display a green protection light until routing/DNS/IPv6 and failure states are verified.
+  $('#light').classList.remove('on');
   const target = $('#profiles'); target.replaceChildren();
   if (status.profiles.length === 0) {
     const empty=document.createElement('div');empty.className='empty';empty.textContent='Нет профилей. Создайте свою сеть или импортируйте конфигурацию.';target.append(empty);
@@ -30,8 +32,9 @@ async function refresh() {
     const info = document.createElement('div');
     const name=document.createElement('div'); name.className='profile-name'; name.textContent = p.name;
     const meta=document.createElement('span'); meta.className='profile-meta';
-    let handshake = p.lastHandshake ? ` · Handshake: ${new Date(p.lastHandshake*1000).toLocaleString()}` : '';
-    meta.textContent=(p.connected ? '● Интерфейс активен' : '○ Интерфейс отключён')+handshake;
+    const states = {inactive:'Интерфейс отключён', unknown:'Состояние обмена ключами неизвестно', never:'Нет подтверждённого обмена ключами', stale:'Обмен ключами устарел', recent:'Недавний обмен ключами (не гарантия интернета)'};
+    let handshake = p.lastHandshake ? ` · ${new Date(p.lastHandshake*1000).toLocaleString()}` : '';
+    meta.textContent=(states[p.handshakeState] || 'Состояние неизвестно')+handshake;
     info.append(name,meta);
     const controls = document.createElement('div'); controls.className='profile-controls';
     const toggle=document.createElement('button');toggle.className='btn '+(p.connected?'subtle':'primary');toggle.textContent=p.connected?'Отключить':'Подключить';

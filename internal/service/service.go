@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,9 +30,10 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) (string,
 }
 
 type Profile struct {
-	Name          string `json:"name"`
-	Connected     bool   `json:"connected"`
-	LastHandshake *int64 `json:"lastHandshake,omitempty"`
+	Name           string `json:"name"`
+	Connected      bool   `json:"connected"` // Interface up, NOT proof of working VPN
+	LastHandshake  *int64 `json:"lastHandshake,omitempty"`
+	HandshakeState string `json:"handshakeState"` // inactive|unknown|never|stale|recent
 }
 type Status struct {
 	Platform   string    `json:"platform"`
@@ -196,20 +196,15 @@ func (s *Service) Status() Status {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".conf") || !wg.ValidName(name) {
 			continue
 		}
-		p := Profile{Name: name, Connected: connected[name]}
+		p := Profile{Name: name, Connected: connected[name], HandshakeState: "inactive"}
+		if err != nil {
+			p.HandshakeState = "unknown"
+		}
 		if p.Connected {
+			p.HandshakeState = "unknown"
 			hs, e := s.run("wg", "show", name, "latest-handshakes")
 			if e == nil {
-				for _, line := range strings.Split(hs, "\n") {
-					fields := strings.Fields(line)
-					if len(fields) == 2 {
-						n, e := strconv.ParseInt(fields[1], 10, 64)
-						if e == nil && n > 0 {
-							p.LastHandshake = &n
-							break
-						}
-					}
-				}
+				p.HandshakeState, p.LastHandshake = HandshakeHealth(hs, time.Now())
 			}
 		}
 		status.Profiles = append(status.Profiles, p)
