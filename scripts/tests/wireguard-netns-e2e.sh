@@ -33,14 +33,18 @@ ip -n "$ns_c" link set "$veth_c" up
 ip -n "$ns_s" link set "$veth_s" up
 ip -n "$ns_c" link add wg0 type wireguard
 ip -n "$ns_s" link add wg0 type wireguard
+echo "PHASE: generate ephemeral peer keys"
 wg genkey > "$root/client.key"
 wg genkey > "$root/server.key"
 client_pub=$(wg pubkey < "$root/client.key")
 server_pub=$(wg pubkey < "$root/server.key")
-ip netns exec "$ns_c" wg set wg0 listen-port 51820 private-key "$root/client.key" \
-  peer "$server_pub" allowed-ips 0.0.0.0/0 endpoint 172.31.251.2:51821
-ip netns exec "$ns_s" wg set wg0 listen-port 51821 private-key "$root/server.key" \
-  peer "$client_pub" allowed-ips 10.200.0.2/32
+echo "PHASE: set client peer key"
+ip netns exec "$ns_c" wg set wg0 listen-port 51820 private-key /dev/stdin \
+  peer "$server_pub" allowed-ips 0.0.0.0/0 endpoint 172.31.251.2:51821 < "$root/client.key"
+echo "PHASE: set server peer key"
+ip netns exec "$ns_s" wg set wg0 listen-port 51821 private-key /dev/stdin \
+  peer "$client_pub" allowed-ips 10.200.0.2/32 < "$root/server.key"
+echo "PHASE: configure tunnel interfaces"
 ip -n "$ns_c" addr add 10.200.0.2/30 dev wg0
 ip -n "$ns_s" addr add 10.200.0.1/30 dev wg0
 ip -n "$ns_c" link set wg0 up
