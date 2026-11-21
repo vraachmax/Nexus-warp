@@ -16,7 +16,7 @@ jobs:
       - name: Install WireGuard kernel test dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq wireguard-tools iproute2 iputils-ping
+          sudo apt-get install -y -qq wireguard-tools iproute2 iputils-ping strace
       - name: Real kernel WireGuard test (isolated namespaces)
         run: sudo bash scripts/tests/wireguard-netns-e2e.sh
   build:

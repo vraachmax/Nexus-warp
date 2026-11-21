@@ -39,8 +39,14 @@ wg genkey > "$root/server.key"
 client_pub=$(wg pubkey < "$root/client.key")
 server_pub=$(wg pubkey < "$root/server.key")
 echo "PHASE: set client peer key"
-ip netns exec "$ns_c" wg set wg0 listen-port 51820 private-key /dev/stdin \
-  peer "$server_pub" allowed-ips 0.0.0.0/0 endpoint 172.31.251.2:51821 < "$root/client.key"
+ip netns exec "$ns_c" sh -c 'printf "Namespace uid=%s\n" "$(id -u)"; stat -c "Key mode=%a owner=%u" "$1"; head -c 0 "$1" && echo "Key path read test OK"' sh "$root/client.key"
+if ! ip netns exec "$ns_c" strace -f -e trace=openat -o "$root/wg-open.log" \
+  wg set wg0 listen-port 51820 private-key /dev/stdin \
+  peer "$server_pub" allowed-ips 0.0.0.0/0 endpoint 172.31.251.2:51821 < "$root/client.key"; then
+  echo "DEBUG: wg open failures (paths and errno only, no secret bytes)"
+  grep -E 'EACCES|EPERM' "$root/wg-open.log" | tail -12 || true
+  exit 1
+fi
 echo "PHASE: set server peer key"
 ip netns exec "$ns_s" wg set wg0 listen-port 51821 private-key /dev/stdin \
   peer "$client_pub" allowed-ips 10.200.0.2/32 < "$root/server.key"
