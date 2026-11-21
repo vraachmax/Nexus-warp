@@ -19,3 +19,9 @@ sudo bash scripts/verify-wireguard.sh YOUR_INTERFACE
 sudo bash scripts/verify-wireguard.sh YOUR_INTERFACE --active-probe
 ```
 The passive command reads local WireGuard/routing state only. The active command explicitly connects to Cloudflare at IP `1.1.1.1` via the named interface (no DNS lookup; Cloudflare sees your VPN exit IP). It does **not** prove DNS/IPv6 leak safety. The CI test `scripts/tests/verify-network_test.sh` uses local stub commands with no real network.
+
+## CI: real kernel WireGuard integration (isolated Linux namespaces)
+
+A mandatory GitHub Actions job now runs `sudo bash scripts/tests/wireguard-netns-e2e.sh` on disposable Ubuntu with root networking. It creates two isolated Linux network namespaces joined over a virtual Ethernet underlay, generates ephemeral WireGuard keys, performs a **real kernel WireGuard handshake**, runs ICMP and HTTP over the tunnel, and checks detection of **simulated IPv4 and IPv6 bypass routes**. It tests that HTTP fails in the *isolated test namespace* after the tunnel is taken down. The keys are not logged or committed.
+
+**Scope:** this is not an external VPS test. The `203.0.113.77` HTTP endpoint lives in the server namespace. Production DNS resolver paths, live IPv6 internet, reconnect and host kill-switch behavior remain **unverified**.

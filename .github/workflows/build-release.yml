@@ -6,7 +6,21 @@ on:
 permissions:
   contents: write
 jobs:
+  wireguard-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install WireGuard kernel test dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq wireguard-tools iproute2 iputils-ping
+      - name: Real kernel WireGuard test (isolated namespaces)
+        run: sudo bash scripts/tests/wireguard-netns-e2e.sh
   build:
+    needs: wireguard-e2e
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,11 +67,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag='v0.5.0-preview.1'
+          tag='v0.5.1-preview.1'
           gh release view "$tag" >/dev/null 2>&1 && { echo 'Preview release already exists'; exit 0; }
           gh release create "$tag" \
             release/NEXUS-*.zip release/NEXUS-*.tar.gz release/SHA256SUMS \
-            --title 'NEXUS Connect 0.5 preview (experimental)' \
+            --title 'NEXUS Connect 0.5.1 preview (kernel-tested, experimental)' \
             --notes-file packaging/START_RU.md \
             --prerelease \
             --target "$(git rev-parse HEAD)"
