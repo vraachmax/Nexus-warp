@@ -30,3 +30,7 @@
 ## NEXUS Windows VPN Pilot 0.5.3 (отдельная загрузка)
 
 Из GitHub Releases можно скачать `NEXUS-Windows-VPN-Pilot.zip`: распаковать, дважды щёлкнуть `NEXUS-VPN-Check.cmd` на основной Windows, далее использовать меню. Только локальная диагностика маршрутов/DNS; не подключает и не меняет VPN. Дополнительная проверка IP требует явного согласия. Не путайте с Windows Sandbox Pilot.
+
+## NEXUS Privacy Check 0.5.4 (отдельная Windows-утилита)
+
+Из релиза: `NEXUS-Windows-Privacy-Check.zip`, внутри `NEXUS-Privacy-Check.cmd`. Запускайте только на основной Windows при включённой Sota. Диагностика маршрутов DNS/IPv6 и необязательное пассивное сравнение после отключения VPN; NEXUS VPN не отключает, скрытых сетевых запросов нет. Инструкция: `scripts/windows-network/PRIVACY_CHECK_RU.md`.
