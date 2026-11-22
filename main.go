@@ -42,7 +42,7 @@ func main() {
 	}
 	data := flag.String("data-dir", filepath.Join(root, "nexus-connect"), "directory for private WireGuard configs")
 	listen := flag.String("listen", "127.0.0.1:8765", "local dashboard address (loopback only)")
-	openBrowser := flag.Bool("open-browser", true, "open the local dashboard in your default browser")
+	openBrowser := flag.Bool("open-browser", true, "open the application window (Windows) or browser")
 	flag.Parse()
 	host, port, err := net.SplitHostPort(*listen)
 	if err != nil || host != "127.0.0.1" {
@@ -107,14 +107,29 @@ func main() {
 	srv := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 50 * time.Second}
 	listener, err := net.Listen("tcp4", *listen)
 	if err != nil {
+		showStartupError("NEXUS уже открыт или порт 8765 занят. Закройте предыдущую версию и повторите запуск.")
 		log.Fatal("не удалось запустить локальную панель: ", err)
 	}
-	log.Printf("NEXUS Connect 0.5.6 preview | http://%s | configs: %s", *listen, *data)
+	log.Printf("NEXUS Connect 0.5.7 preview | http://%s | configs: %s", *listen, *data)
 	log.Print("Для включения туннеля на Linux нужны wg, wg-quick и права администратора. Не открывайте панель в интернет.")
+	if *openBrowser && runtime.GOOS == "windows" {
+		go func() {
+			if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Print(err)
+			}
+		}()
+		err := runDesktop("http://"+*listen, *data)
+		_ = srv.Close()
+		if err != nil {
+			showStartupError(err.Error())
+			log.Print(err)
+		}
+		return
+	}
 	if *openBrowser {
 		go func() {
 			if err := launchBrowser("http://" + *listen); err != nil {
-				log.Printf("браузер не открылся автоматически: %v; откройте http://%s", err, *listen)
+				log.Print(err)
 			}
 		}()
 	}
@@ -155,7 +170,7 @@ func (a *api) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET") {
 		return
 	}
-	send(w, 200, map[string]string{"token": a.token, "product": "NEXUS Connect", "version": "0.5.6-preview.1"})
+	send(w, 200, map[string]string{"token": a.token, "product": "NEXUS Connect", "version": "0.5.7-preview.1"})
 }
 func (a *api) protected(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

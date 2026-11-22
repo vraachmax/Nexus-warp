@@ -1,20 +1,11 @@
 <!doctype html>
-<html lang="ru">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>NEXUS Connect | Network Control</title><link rel="stylesheet" href="/style.css"></head>
-<body>
-<div class="layout">
- <aside class="sidebar">
-  <div class="brand"><div class="brand-icon">N</div><div><strong>NEXUS</strong><small>CONNECT / PREVIEW 0.5.6</small></div></div>
-  <div class="nav-active"><span class="navdot"></span> Панель управления</div><a class="nav-link" href="#privacy">🛡 Privacy Shield</a><a class="nav-link" href="#desktop">▣ Desktop Shield</a>
-  <div class="sidebar-bottom"><div class="mini-label">NETWORK STATUS</div><div class="state"><span id="light" class="orb"></span><span id="sideStatus">Проверяем WireGuard</span></div><p>Ваши ключи и конфигурации остаются на этом компьютере. Управление доступно только локально.</p></div>
- </aside>
- <main>
-  <header><span class="eyebrow">SECURE NETWORK / MVP</span><span class="top-tag">LOCAL DASHBOARD</span></header>
-  <div class="hero"><div><h1>Ваш трафик.<br><em>Ваши правила.</em></h1><p>Управляйте зашифрованными туннелями WireGuard через собственный сервер.</p></div><div class="hero-art"><div class="outer-ring"><div class="inner-ring"><span>N</span></div></div></div></div>
-  <div class="stats"><div class="stat"><span>СОСТОЯНИЕ</span><strong id="statState">Загрузка...</strong></div><div class="stat"><span>ПРОФИЛИ</span><strong id="statProfiles">—</strong></div><div class="stat"><span>ОПЕРАЦИОННАЯ СИСТЕМА</span><strong id="statOS">—</strong></div></div>
-  <div id="notice" class="notice hidden" role="alert"></div>
-  <section class="pane"><h2>Проверить подписку VPN</h2><p class="muted">Предварительный просмотр HTTPS-подписки: список ссылок или Base64. VPN-подключение по подписке ещё не реализовано. Ссылка и ключи не сохраняются.</p><form id="subscriptionForm"><label>Ссылка подписки<input name="link" type="password" required autocomplete="off" maxlength="16384" placeholder="https://…"></label><label><input name="consent" type="checkbox" required> Разрешаю загрузить подписку у провайдера. Он увидит мой текущий IP.</label><button type="submit" class="btn primary">Проверить форматы</button></form><p id="subscriptionResult" role="status"></p></section>
-  <section><div class="section-head"><div><span class="eyebrow">01 / CONNECTIONS</span><h2>Ваши подключения</h2></div><button id="refresh" class="btn subtle">↻ Обновить</button></div><div id="profiles" class="profiles"><div class="empty">Пока нет профилей. Создайте первый сервер ниже.</div></div></section>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>NEXUS</title><link rel="stylesheet" href="/style.css"></head>
+<body><div class="app"><header><div class="wordmark">N<span>EXUS</span></div><span class="version">0.5.7 · Preview</span></header>
+<nav aria-label="Режим приложения"><button class="mode selected" id="vpnMode" aria-pressed="true">VPN</button><button class="mode" id="aiMode" aria-pressed="false">Нейросетевое пространство</button></nav>
+<main><div id="notice" class="notice hidden" role="alert"></div>
+<div id="vpnView"><div class="intro"><span class="status-dot"></span><span id="statState">Проверяем состояние…</span><h1>Ваше подключение</h1><p>Свой провайдер. Одна ссылка.</p></div>
+  <section class="pane"><h2>Добавить подписку</h2><p class="muted">Вставьте ссылку от вашего провайдера. В этой версии доступна проверка формата, подключение появится позже.</p><form id="subscriptionForm"><label>Ссылка подписки<input name="link" type="password" required autocomplete="off" maxlength="16384" placeholder="https://…"></label><label><input name="consent" type="checkbox" required> Разрешаю запрос к провайдеру. Он увидит мой IP.</label><button type="submit" class="btn primary">Проверить подписку</button></form><p id="subscriptionResult" role="status"></p></section>
+<details class="advanced"><summary>Дополнительно · WireGuard и диагностика</summary><div class="technical"><div class="stats"><span id="statProfiles"></span> профилей · <span id="statOS"></span><span id="sideStatus" class="hidden"></span><span id="light" class="hidden"></span></div>  <section><div class="section-head"><div><span class="eyebrow">01 / CONNECTIONS</span><h2>Ваши подключения</h2></div><button id="refresh" class="btn subtle">↻ Обновить</button></div><div id="profiles" class="profiles"><div class="empty">Пока нет профилей. Создайте первый сервер ниже.</div></div></section>
   <div class="two-col"><section class="pane"><span class="eyebrow">02 / SELF HOSTED</span><h2>Создать свою сеть</h2><p class="muted">Создадим настоящие криптографические ключи и два профиля: для вашего сервера и устройства.</p><form id="createForm"><label>Название подключения<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" value="nexus1" autocomplete="off"></label><label>IP или домен вашего VPS<input name="host" required placeholder="vpn.example.com" autocomplete="off"></label><label>UDP-порт<input name="port" type="number" min="1" max="65535" value="51820" required></label><button class="btn primary" type="submit">Создать ключи и конфигурации →</button></form></section>
   <section class="pane"><span class="eyebrow">03 / EXISTING TUNNEL</span><h2>Импортировать профиль</h2><p class="muted">Есть готовый WireGuard-конфиг? Загрузите его в локальный каталог.</p><form id="importForm"><label>Название подключения<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" placeholder="myvpn" autocomplete="off"></label><label>Конфигурация WireGuard<textarea name="config" rows="7" required placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = ...&#10;&#10;[Peer]&#10;PublicKey = ..."></textarea></label><button class="btn outline" type="submit">Импортировать профиль</button></form></section></div>
   <section id="privacy" class="pane privacy-panel"><div class="section-head"><div><span class="eyebrow">04 / PRIVACY SHIELD</span><h2>Защита даже с другим VPN</h2></div><span class="privacy-pill">НЕ НУЖНА ПОДПИСКА</span></div>
@@ -48,9 +39,6 @@ nexus-shield workspace-changes --bundle=/home/user/nexus-my-app</pre>
     </details>
   </section>
   <section id="result" class="pane result hidden"><div class="section-head"><div><span class="eyebrow">SERVER CONFIG GENERATED</span><h2>Конфигурация сервера</h2></div><button id="copyServer" class="btn subtle">Копировать</button></div><p class="muted">Это секрет: содержит приватный ключ сервера. Перенесите файл на свой VPS по защищённому каналу и настройте NAT по инструкции README.</p><pre id="serverConf"></pre></section>
-  <footer><span>NEXUS CONNECT · EARLY MVP</span><span>Продукт не гарантирует доступ к сторонним сервисам и защиту от блокировки их аккаунтов.</span></footer>
- </main>
-</div>
-<script src="/app.js" defer></script>
-</body>
-</html>
+</div></details></div>
+<div id="aiView" hidden><div class="intro"><span class="badge">В разработке</span><h1>Пространство для ваших ИИ</h1><p>Отдельная среда. Ваши проекты и аккаунты остаются с вами.</p></div><section class="pane ai-card"><div class="space-icon">✳</div><h2>Один раз настроить.<br>Продолжать каждый день.</h2><p class="muted">Постоянная виртуальная машина с браузером, Claude и Codex. Сохранение входов и работа через выбранный VPN.</p><button class="btn primary" disabled>Создать пространство</button><p class="caption">Пока недоступно: запуск ВМ и сохранение сессий ещё не реализованы.</p></section></div>
+</main><footer>Ваше пространство. Ваш выбор.<span>Локальное приложение</span></footer></div><script src="/app.js" defer></script></body></html>

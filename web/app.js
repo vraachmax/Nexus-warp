@@ -43,7 +43,7 @@ async function refresh() {
     remove.addEventListener('click',async()=>{if(!confirm(`Удалить профиль ${p.name}?`))return;try{await request('/api/profiles/'+encodeURIComponent(p.name),'DELETE');notice('Профиль удалён.');await refresh()}catch(e){notice(e.message,true)}});
     controls.append(toggle,remove);row.append(info,controls);target.append(row);
   }
-  if (status.diagnostic) notice(status.diagnostic, true);
+  if (status.diagnostic) $('#sideStatus').textContent=status.diagnostic;
   else if (status.platform==='linux' && !status.root) notice('Для поднятия WireGuard через wg-quick требуются права администратора. Панель импорта и генерации работает без них.');
 }
 function fields(form) {return Object.fromEntries(new FormData(form).entries())}
@@ -100,3 +100,14 @@ $('#subscriptionForm').addEventListener('submit', async e => {
  } catch(error) { $('#subscriptionResult').textContent=error.message; }
  finally { form.elements.link.value=''; setBusy(form,false); }
 });
+
+function switchMode(mode) {
+ const vpn=mode==='vpn';
+ $('#vpnView').hidden=!vpn; $('#aiView').hidden=vpn;
+ for (const [id,active] of [['vpnMode',vpn],['aiMode',!vpn]]) {
+  $('#'+id).classList.toggle('selected',active); $('#'+id).setAttribute('aria-pressed',String(active));
+ }
+ $('#notice').classList.add('hidden');
+}
+$('#vpnMode').addEventListener('click',()=>switchMode('vpn'));
+$('#aiMode').addEventListener('click',()=>switchMode('ai'));
