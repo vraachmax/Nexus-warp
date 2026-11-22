@@ -16,6 +16,9 @@ $sha="$zip.sha256"
 $runData=Join-Path ([IO.Path]::GetTempPath()) ('nexus-smoke-'+[guid]::NewGuid().ToString('N'))
 $process=$null
 $listener=$null
+$originalGOOS=$env:GOOS
+$originalGOARCH=$env:GOARCH
+$originalCGO=$env:CGO_ENABLED
 
 function Check-Exit([string]$step) {
   if($LASTEXITCODE -ne 0){throw "$step failed (exit $LASTEXITCODE)"}
@@ -29,8 +32,10 @@ try {
     & go vet ./...; Check-Exit 'go vet'
     if(Get-Command node -ErrorAction SilentlyContinue){
       & node --check web/app.js; Check-Exit 'node check'
-      & node --test web/tests/*.test.mjs; Check-Exit 'UI tests'
-      & node --test extension/tests/*.test.mjs; Check-Exit 'Extension tests'
+      $uiTests=@(Get-ChildItem (Join-Path $root 'web\tests\*.test.mjs') | ForEach-Object FullName)
+      & node --test @uiTests; Check-Exit 'UI tests'
+      $extensionTests=@(Get-ChildItem (Join-Path $root 'extension\tests\*.test.mjs') | ForEach-Object FullName)
+      & node --test @extensionTests; Check-Exit 'Extension tests'
     }else{Write-Warning 'Node.js missing: UI tests SKIPPED'}
   }else{Write-Warning 'Tests SKIPPED by request'}
   Write-Host '2/4 Windows binaries' -ForegroundColor Cyan
@@ -56,7 +61,7 @@ Real WebView2 UI screenshots and actual network E2E must be validated manually.
 
   Write-Host '3/4 Local API smoke' -ForegroundColor Cyan
   New-Item -ItemType Directory -Force -Path $runData | Out-Null
-  $listener=New-Object System.Net.Sockets.TcpListener([Net.IPAddress]::Loopback,0)
+  $listener=[System.Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
   $listener.Start()
   $port=([Net.IPEndPoint]$listener.LocalEndpoint).Port
   $listener.Stop()
@@ -97,6 +102,9 @@ Real WebView2 UI screenshots and actual network E2E must be validated manually.
   Write-Host "SHA256: $digest"
   Write-Host 'WebView2 screenshots, Windows UI QA and real VPN E2E remain required.'
 }finally{
+  $env:GOOS=$originalGOOS
+  $env:GOARCH=$originalGOARCH
+  $env:CGO_ENABLED=$originalCGO
   if($null -ne $listener){$listener.Stop()}
   if($null -ne $process){
     try{if(-not $process.HasExited){Stop-Process -Id $process.Id -Force -ErrorAction Stop}}
