@@ -17,7 +17,7 @@ func init() { runtime.LockOSThread() }
 func runDesktop(url, data string) error {
 	w := webview.NewWithOptions(webview.WebViewOptions{
 		DataPath: filepath.Join(data, "desktop-profile"), AutoFocus: true,
-		WindowOptions: webview.WindowOptions{Title: "NEXUS", Width: 1000, Height: 760, Center: true},
+		WindowOptions: webview.WindowOptions{Title: "NEXUS", Width: 1220, Height: 760, Center: true},
 	})
 	if w == nil {
 		return errors.New("Не удалось открыть окно NEXUS. Установите Microsoft Edge WebView2 Runtime и повторите запуск.")
