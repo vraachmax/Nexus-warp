@@ -75,6 +75,7 @@ jobs:
           bash scripts/tests/verify-network_test.sh
           node --test extension/tests/*.test.mjs
           node --check web/app.js
+          node --test web/tests/*.test.mjs
       - name: Build distributable files
         run: bash scripts/build-packages.sh
       # GitHub Actions artifact quota is exhausted on this account.
