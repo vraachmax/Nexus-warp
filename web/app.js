@@ -134,7 +134,7 @@ function switchMode(mode) {
 }
 function navigate(mode) {
   switchMode(mode);
-  if (window.location.hash !== '#'+mode) window.location.hash=mode;
+  if (window.location.hash !== '#'+mode) window.location.hash='#'+mode;
 }
 document.querySelectorAll('[data-view],[data-go]').forEach(button => {
   button.addEventListener('click',() => navigate(button.dataset.view || button.dataset.go));
