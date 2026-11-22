@@ -16,7 +16,7 @@ function Get-CountRows([string[]]$lines){
    }
   }
  }
- return ,@($items.ToArray())
+ return @($items.ToArray())
 }
 function Test-Fixtures {
  if(-not (Test-Idle 'Packet Monitor is not running')){throw 'Idle test'}
