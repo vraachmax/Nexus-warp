@@ -47,7 +47,7 @@ if(-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrat
  $answer=Read-Host 'Admin rights required. Enter 9 to request Windows UAC; otherwise cancel'
  if($answer -ne '9'){Write-Host 'Cancelled';exit 0}
  try{
-  $argsText='-NoProfile -ExecutionPolicy Bypass -File "'+$PSCommandPath+'"'
+  $argsText='-NoExit -NoProfile -ExecutionPolicy Bypass -File "'+$PSCommandPath+'"'
   Start-Process -FilePath powershell.exe -Verb RunAs -ArgumentList $argsText -ErrorAction Stop
   Write-Host 'Continue in the new administrator console.'
  }catch{Write-Host 'UAC cancelled or unavailable.'}
