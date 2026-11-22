@@ -45,3 +45,16 @@ test('Preview limitations are clear and no misleading success status is hard-cod
   assert.doesNotMatch(html, /412 Мбит|Утечки не обнаружены|100% защищено/);
   assert.doesNotMatch(css, /url\(['"]?https?:/);
 });
+
+
+test('Reference design uses shared scenery and built-in vector navigation icons', () => {
+  assert.match(html, /id="nx-mountains"/);
+  assert.equal([...html.matchAll(/href="#nx-mountains"/g)].length, 6);
+  for (const icon of ['home', 'shield', 'sparkles', 'box', 'activity', 'settings']) {
+    assert.match(html, new RegExp('id="nx-'+icon+'"'));
+    assert.match(html, new RegExp('href="#nx-'+icon+'"'));
+  }
+  assert.match(css, /\.scene-heading/);
+  assert.match(css, /\.nav-svg/);
+  assert.doesNotMatch(html, /src="https?:\/\//);
+});
