@@ -80,11 +80,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag='v0.5.3-preview.1'
+          tag='v0.5.3-preview.2'
           gh release view "$tag" >/dev/null 2>&1 && { echo 'Preview release already exists'; exit 0; }
           gh release create "$tag" \
             release/NEXUS-*.zip release/NEXUS-*.tar.gz release/SHA256SUMS \
-            --title 'NEXUS Connect 0.5.3 preview (Windows VPN Pilot, experimental)' \
+            --title 'NEXUS Connect 0.5.3 preview.2 (Windows VPN Pilot, read-only checks)' \
             --notes-file packaging/START_RU.md \
             --prerelease \
             --target "$(git rev-parse HEAD)"

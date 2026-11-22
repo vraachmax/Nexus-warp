@@ -1,7 +1,7 @@
 # NEXUS Connect — Roadmap / Дорожная карта
 
 **Дата актуализации:** 2026-11-22  
-**Исходное состояние:** `v0.5.3-preview.1` (experimental prerelease, Windows VPN diagnostic pilot)  
+**Исходное состояние:** `v0.5.3-preview.2` (experimental prerelease, Windows VPN diagnostic pilot)  
 **Репозиторий:** `vraachmax/Nexus-warp`  
 **Продуктовая стратегия:** программный продукт в первую очередь; устройство на OpenWrt — после проверки спроса и безопасности.
 
