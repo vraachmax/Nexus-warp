@@ -55,6 +55,7 @@ try {
   Check-Exit 'NEXUS-Shield build'
   Copy-Item (Join-Path $root 'packaging\RELEASE_0.5.7_RU.md') (Join-Path $stage 'README_RU.md') -Force
   Copy-Item (Join-Path $root 'packaging\THIRD_PARTY_NOTICES.txt') $stage -Force
+  Copy-Item (Join-Path $root 'scripts\capture-nexus-window.ps1') $stage -Force
   @'
 NEXUS 0.5.7 UI CANDIDATE — UNSIGNED / PREVIEW
 Windows VPN subscription connection and permanent AI VM are NOT implemented.
