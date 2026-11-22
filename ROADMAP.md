@@ -86,6 +86,22 @@
 
 [Инструкция](scripts/windows-network/DNS_OBSERVER_RU.md) · [GitHub Issue #8](https://github.com/vraachmax/Nexus-warp/issues/8).
 
+### P0-B. Persistent online AI VM — утверждённое целевое поведение (22.11.2026)
+
+- **Основной сценарий:** после первоначальной установки одна кнопка «Включить защиту ИИ» запускает persistent Hyper-V VM с установленными Claude Code и Codex CLI; проекты/настройки сохраняются между сессиями.
+- **Обязательный онлайн-доступ:** только через контролируемый VPN gateway с **default-deny и kill switch вне гостя**; при неизвестной/небезопасной маршрутизации гостевой интернет **отключён**, хостовый интернет не трогаем.
+- **Чужой VPN (Sota):** режим совместимости не объявлять защищённым, пока маршрут и fail-closed из guest не проверены; не предполагать, что обычный Hyper-V NAT наследует VPN.
+- **Timezone:** внутри VM можно установить локальную зону после проверки VPN exit/GeoIP и согласия; **не менять реальную дату/UTC-время** и timezone host.
+- **Границы приватности:** DNS/IPv4/IPv6, DoH/DoT, host mounts/MCP и утечки проверяются отдельно; изменение IP/timezone не гарантирует одинаковое определение страны и не обходит ограничения аккаунтов.
+- **Сейчас статус: дизайн, реализация ⬜**. Старый offline Windows Sandbox пилот остаётся тестом, но не целевой онлайн-продукт.
+- [ ] Развернуть VM + изолированный vSwitch + безопасный сетевой контур, без разрешённого прямого NAT fallback.
+- [ ] Доказать fail-closed (host VPN down, service crash, reboot, DNS/IPv6 bypass, guest escape attempt).
+- [ ] First-run provisioning Claude/Codex; user auth, постоянный volume, import/export с согласия.
+- [ ] Графическая Windows-оболочка с одной кнопкой и честными READY/BLOCKED состояниями.
+- [ ] Отдельная настройка timezone guest, не меняющая UTC/TLS и часы основной Windows.
+
+[ADR-001: Secure AI VM](docs/ADR_001_SECURE_AI_VM_RU.md) · [Сетевая задача #8](https://github.com/vraachmax/Nexus-warp/issues/8).
+
 ## 1. Стратегия и принципы
 
 **Четыре модуля, одна экосистема:**
