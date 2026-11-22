@@ -1,7 +1,7 @@
 # NEXUS Connect — Roadmap / Дорожная карта
 
 **Дата актуализации:** 2026-11-22  
-**Исходное состояние:** `v0.5.2-preview.1` (experimental prerelease, Windows Sandbox pilot)  
+**Исходное состояние:** `v0.5.3-preview.1` (experimental prerelease, Windows VPN diagnostic pilot)  
 **Репозиторий:** `vraachmax/Nexus-warp`  
 **Продуктовая стратегия:** программный продукт в первую очередь; устройство на OpenWrt — после проверки спроса и безопасности.
 
@@ -51,6 +51,17 @@
 - [ ] Реальный Claude Code + MCP и использование стороннего VPN внутри Sandbox — отдельные gate; онлайн-доступ пока отключён.
 
 [Windows Pro Sandbox Pilot](scripts/windows-sandbox/README_RU.md) · [Issue #7](https://github.com/vraachmax/Nexus-warp/issues/7).
+
+### Windows-first VPN pilot — 0.5.3
+
+- [x] Разработана локальная интерактивная диагностика Windows с выбором состояния: без VPN / Amnezia / Sota и сравнением в памяти, без сохранения IP/DNS в файлы.
+- [x] Проверяем выбранные маршруты до нескольких IPv4 и IPv6 адресов через `Find-NetRoute`; DNS сравнивается без вывода серверных IP.
+- [x] Внешняя IP-проверка *отключена по умолчанию* и требует отдельного подтверждения; сами публичные IP в отчёты не попадают.
+- [x] В CI добавлен синтетический Windows PowerShell тест без сетевых запросов.
+- [ ] На пользовательской Windows Pro проверить реальные состояния Amnezia и Sota; CI **не** проверяет реальные маршруты/утечки этих продуктов.
+- [ ] Изолированный онлайн-агент и маршрутизация через сторонний VPN — отдельная задача; обходные пути и DNS/IPv6 должны быть проверены до заявлений о защите.
+
+[Пошаговая инструкция](scripts/windows-network/README_RU.md) · [Issue #7](https://github.com/vraachmax/Nexus-warp/issues/7).
 
 ## 1. Стратегия и принципы
 

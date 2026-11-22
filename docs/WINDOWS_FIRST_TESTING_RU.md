@@ -55,3 +55,7 @@
 - [Amnezia: split-tunneling, IPv4/IPv6 limits](https://docs.amnezia.org/documentation/instructions/vpn-split-tunneling/)
 - [Sota Connect](https://github.com/sotavpn/sotavpn-app)
 - [WSL/VPN особенности](https://learn.microsoft.com/en-us/windows/wsl/troubleshooting)
+
+## Windows Pro Pilot v0.5.3
+
+Для Windows Pro создан интерактивный сценарий **без администратора и изменений ОС**: [скачать пакет из релиза](https://github.com/vraachmax/Nexus-warp/releases/tag/v0.5.3-preview.1), распаковать и запустить `NEXUS-VPN-Check.cmd` **на основной Windows**, не внутри песочницы. Пользователь сначала снимает состояние с Amnezia (пункт 2), затем с Sota (пункт 3) и сравнивает (пункт 4). Проверка внешнего IP — только пункт 5 с отдельным согласием. Сводка без персональных IP. Подробнее: [Windows Network Pilot](../scripts/windows-network/README_RU.md). Это не проверка отсутствия DNS/IPv6 утечек.

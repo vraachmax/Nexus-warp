@@ -29,6 +29,9 @@ jobs:
       - name: Verify offline Windows Sandbox package (no guest VM)
         shell: powershell
         run: .\scripts\windows-sandbox\Test-NexusSandboxPilot.ps1
+      - name: Verify Windows VPN Pilot (synthetic, no network requests)
+        shell: powershell
+        run: .\scripts\windows-network\Test-WindowsVPNPilot.ps1
   build:
     needs: [wireguard-e2e, windows-pilot]
     runs-on: ubuntu-latest
@@ -77,11 +80,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag='v0.5.2-preview.1'
+          tag='v0.5.3-preview.1'
           gh release view "$tag" >/dev/null 2>&1 && { echo 'Preview release already exists'; exit 0; }
           gh release create "$tag" \
             release/NEXUS-*.zip release/NEXUS-*.tar.gz release/SHA256SUMS \
-            --title 'NEXUS Connect 0.5.2 preview (Windows Sandbox pilot, experimental)' \
+            --title 'NEXUS Connect 0.5.3 preview (Windows VPN Pilot, experimental)' \
             --notes-file packaging/START_RU.md \
             --prerelease \
             --target "$(git rev-parse HEAD)"
