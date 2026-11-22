@@ -39,6 +39,11 @@ try {
     }else{Write-Warning 'Node.js missing: UI tests SKIPPED'}
   }else{Write-Warning 'Tests SKIPPED by request'}
   Write-Host '2/4 Windows binaries' -ForegroundColor Cyan
+  # Never leave a previous ZIP looking like the result of a failed build.
+  foreach($stale in @($zip,$sha)){
+    if(Test-Path $stale){Remove-Item $stale -Force}
+  }
+  if(Test-Path $stage){Remove-Item $stage -Recurse -Force}
   New-Item -ItemType Directory -Force -Path $stage | Out-Null
   $env:GOOS='windows'
   $env:GOARCH='amd64'
