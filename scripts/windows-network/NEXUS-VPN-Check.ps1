@@ -2,7 +2,7 @@
 # No configuration changes, drivers, admin privileges, file writes or telemetry.
 # Optional requests to ipify require an explicit numeric confirmation.
 [CmdletBinding()]
-param([switch]$SelfTest)
+param([switch]$SelfTest,[switch]$SnapshotTest)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:Snapshots = @{}
@@ -38,7 +38,7 @@ function Get-LocalSnapshot {
     $dnsAddresses=@()
     try {
         $allDns = @(Get-DnsClientServerAddress -ErrorAction Stop)
-        $indices = @($r1.IfIndex,$r2.IfIndex,$r6.IfIndex | Where-Object { $null -ne $_ } | Sort-Object -Unique)
+        $indices = @(@($r1.IfIndex,$r2.IfIndex,$r6.IfIndex) | Where-Object { $null -ne $_ } | Sort-Object -Unique)
         foreach ($item in $allDns) {
             if (@($indices | Where-Object { $_ -eq $item.InterfaceIndex }).Count -gt 0) {
                 $dnsNames += [string]$item.InterfaceIndex
@@ -56,7 +56,7 @@ function Get-LocalSnapshot {
         IPv6=$r6.Route
         DNS=if($dnsStatus -eq 'available'){ @($dnsAddresses) -join '|' }else{ 'unknown' }
         DNSCount=if($dnsStatus -eq 'available'){$dnsAddresses.Count}else{-1}
-        AdapterIds=@($r1.IfIndex,$r2.IfIndex,$r6.IfIndex | Where-Object { $null -ne $_ } | Sort-Object -Unique)
+        AdapterIds=@(@($r1.IfIndex,$r2.IfIndex,$r6.IfIndex) | Where-Object { $null -ne $_ } | Sort-Object -Unique)
         Prefixes=@($r1.Prefix,$r2.Prefix,$r6.Prefix)
     }
 }
@@ -106,6 +106,13 @@ function Show-LocalSnapshot {
         Write-Host '  IPv4 маршруты отличаются. Возможен split tunneling / разные политики.' -ForegroundColor Yellow
     }
     Write-Host '  Это маршрутные настройки, НЕ доказательство отсутствия утечек.' -ForegroundColor Yellow
+}
+if ($SnapshotTest) {
+    $one = Get-LocalSnapshot
+    Show-LocalSnapshot -Label 'Windows runner local smoke check' -Data $one
+    Write-Host 'PASS: Windows route/DNS diagnostic commands executed locally (no external probes).'
+    Write-Host 'NOT TESTED: end-user Sota, Amnezia, DNS leaks or VPN effectiveness.'
+    exit 0
 }
 function Take-Snapshot {
     param([string]$Label)
