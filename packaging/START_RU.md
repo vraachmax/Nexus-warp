@@ -34,3 +34,6 @@
 ## NEXUS Privacy Check 0.5.4 (отдельная Windows-утилита)
 
 Из релиза: `NEXUS-Windows-Privacy-Check.zip`, внутри `NEXUS-Privacy-Check.cmd`. Запускайте только на основной Windows при включённой Sota. Диагностика маршрутов DNS/IPv6 и необязательное пассивное сравнение после отключения VPN; NEXUS VPN не отключает, скрытых сетевых запросов нет. Инструкция: `scripts/windows-network/PRIVACY_CHECK_RU.md`.
+
+## DNS Wire Observer 0.5.5 (Windows, эксперимент)
+Отдельный архив NEXUS-Windows-DNS-Observer.zip: временные счётчики DNS-порта 53 после явного согласия и Windows UAC; без сетевых запросов и без записи пакетов. Не заменяет полноценную проверку DNS/IPv6-утечек и kill switch.

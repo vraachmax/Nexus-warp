@@ -35,6 +35,9 @@ jobs:
       - name: Windows Privacy Check route, DNS and VPN-disconnect static testing
         shell: powershell
         run: .\scripts\windows-network\Test-WindowsPrivacyCheck.ps1
+      - name: Validate PktMon DNS observer gates and Windows route smoke
+        shell: powershell
+        run: .\scripts\windows-network\Test-WindowsDNSObserver.ps1
   build:
     needs: [wireguard-e2e, windows-pilot]
     runs-on: ubuntu-latest
@@ -83,11 +86,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag='v0.5.4-preview.1'
+          tag='v0.5.5-preview.1'
           gh release view "$tag" >/dev/null 2>&1 && { echo 'Preview release already exists'; exit 0; }
           gh release create "$tag" \
             release/NEXUS-*.zip release/NEXUS-*.tar.gz release/SHA256SUMS \
-            --title 'NEXUS Connect 0.5.4 preview (Windows Privacy Check, experimental)' \
+            --title 'NEXUS Connect 0.5.5 preview (DNS counters, experimental)' \
             --notes-file packaging/START_RU.md \
             --prerelease \
             --target "$(git rev-parse HEAD)"

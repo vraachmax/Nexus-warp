@@ -1,7 +1,7 @@
 # NEXUS Connect — Roadmap / Дорожная карта
 
 **Дата актуализации:** 2026-11-22  
-**Исходное состояние:** `v0.5.4-preview.1` (experimental prerelease, Windows privacy diagnostic)  
+**Исходное состояние:** `v0.5.5-preview.1` (experimental prerelease, port53 DNS counters)  
 **Репозиторий:** `vraachmax/Nexus-warp`  
 **Продуктовая стратегия:** программный продукт в первую очередь; устройство на OpenWrt — после проверки спроса и безопасности.
 
@@ -74,6 +74,17 @@
 - [ ] Реальный пакетный DNS/IPv6 egress + тест фактической блокировки трафика при VPN-drop ещё не подтверждены; сверить с маршрутизацией Sota без конфигураций и ключей. Подробности: [Sota field report](docs/SOTA_FIELD_REPORT_2026-11-22_RU.md).
 
 [Инструкция Windows Privacy Check](scripts/windows-network/PRIVACY_CHECK_RU.md) · [Issue #7](https://github.com/vraachmax/Nexus-warp/issues/7).
+
+### 0.5.5 — DNS Observer / Packet Monitor counters (2026-11-22)
+
+- [x] Подготовлен согласованный наблюдатель порта DNS 53 на основной Windows с использованием штатного PktMon в режиме counters-only: без записи пакетов или доменов.
+- [x] Блокируем запуск при активной чужой сессии или фильтрах; отдельное разрешение UAC и второе подтверждение; очистка после завершения, предупреждения о невозможности cleanup.
+- [x] Добавлены синтетические тесты парсера счётчиков и fail-closed, проверка Windows API, отдельный релизный ZIP.
+- [ ] Реальный PktMon на пользовательской Windows с Sota ещё не запускался; совместимость его счётчиков необходимо подтвердить.
+- [ ] DoH/DoT, системные DNS-пути за пределами порта 53, фактические IPv6-пакеты и kill switch НЕ проверяются, поэтому отсутствие утечки не доказано.
+- [ ] Требуется привязка NIC компонентов PktMon к конкретному VPN или физическому адаптеру, с согласия пользователя и без сохранения приватных IP/доменов.
+
+[Инструкция](scripts/windows-network/DNS_OBSERVER_RU.md) · [GitHub Issue #8](https://github.com/vraachmax/Nexus-warp/issues/8).
 
 ## 1. Стратегия и принципы
 

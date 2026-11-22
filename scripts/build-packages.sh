@@ -47,5 +47,6 @@ done
 (cd scripts/windows-sandbox && zip -q -9 -r "$OLDPWD/release/NEXUS-Windows-Sandbox-Pilot.zip" Start-NexusSandbox.cmd Start-NexusSandbox.ps1 guest-mock-agent.ps1 guest-mcp-mock.ps1 README_RU.md)
 (cd scripts/windows-network && zip -q -9 -r "$OLDPWD/release/NEXUS-Windows-VPN-Pilot.zip" NEXUS-VPN-Check.cmd NEXUS-VPN-Check.ps1 README_RU.md)
 (cd scripts/windows-network && zip -q -9 -r "$OLDPWD/release/NEXUS-Windows-Privacy-Check.zip" NEXUS-Privacy-Check.cmd NEXUS-Privacy-Check.ps1 PRIVACY_CHECK_RU.md)
+(cd scripts/windows-network && zip -q -9 -r "$OLDPWD/release/NEXUS-Windows-DNS-Observer.zip" NEXUS-DNS-Observer.cmd NEXUS-DNS-Observer.ps1 DNS_OBSERVER_RU.md)
 (cd release && sha256sum NEXUS-*.zip NEXUS-*.tar.gz > SHA256SUMS)
 cat release/SHA256SUMS
