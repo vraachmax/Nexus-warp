@@ -1,0 +1,125 @@
+package vpnhub
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"time"
+)
+
+var ErrSubscription = errors.New("подписка недоступна или содержит неподдерживаемые данные")
+
+const maxSubscription = 1 << 20
+
+// PublicAddress excludes special-purpose ranges as well as private networks.
+func PublicAddress(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() {
+		return false
+	}
+	for _, block := range []string{"0.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "240.0.0.0/4", "::/96", "64:ff9b::/96", "64:ff9b:1::/48", "100::/64", "2001::/23", "2002::/16", "3fff::/20", "fec0::/10"} {
+		if netip.MustParsePrefix(block).Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+// FetchPreview intentionally retains neither the URL nor credentials. It returns
+// protocol counts only, not a claim that any endpoint is valid or connected.
+func FetchPreview(ctx context.Context, link string) (map[string]int, error) {
+	d, err := InspectLink(link)
+	if err != nil || d.Kind != "subscription" {
+		return nil, ErrSubscription
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	transport := &http.Transport{
+		Proxy: nil, DisableKeepAlives: true, TLSHandshakeTimeout: 5 * time.Second,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, ErrSubscription
+			}
+			addresses, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+			if err != nil || len(addresses) == 0 {
+				return nil, ErrSubscription
+			}
+			for _, ip := range addresses {
+				if !PublicAddress(ip) {
+					return nil, ErrSubscription
+				}
+			}
+			// Dial the validated IP, never resolve the hostname a second time.
+			dialer := net.Dialer{Timeout: 5 * time.Second}
+			return dialer.DialContext(ctx, "tcp", net.JoinHostPort(addresses[0].String(), port))
+		},
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return ErrSubscription }}
+	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSpace(link), nil)
+	if err != nil {
+		return nil, ErrSubscription
+	}
+	req.Header.Set("User-Agent", "NEXUS-Subscription-Preview/0.6")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, ErrSubscription
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, ErrSubscription
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscription+1))
+	if err != nil || len(body) > maxSubscription {
+		return nil, ErrSubscription
+	}
+	return PreviewSubscription(string(body))
+}
+
+func PreviewSubscription(body string) (map[string]int, error) {
+	if len(body) > maxSubscription {
+		return nil, ErrSubscription
+	}
+	body = strings.TrimSpace(body)
+	if !strings.Contains(body, "://") {
+		var decoded []byte
+		var err error
+		for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+			decoded, err = encoding.DecodeString(body)
+			if err == nil {
+				break
+			}
+		}
+		if err != nil {
+			return nil, ErrSubscription
+		}
+		body = string(decoded)
+	}
+	counts := map[string]int{}
+	total := 0
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		d, err := InspectLink(line)
+		if err != nil || d.Kind != "single-node" {
+			return nil, ErrSubscription
+		}
+		total++
+		if total > 1000 {
+			return nil, ErrSubscription
+		}
+		counts[d.Protocol]++
+	}
+	if total == 0 {
+		return nil, ErrSubscription
+	}
+	return counts, nil
+}

@@ -3,3 +3,5 @@ bin/
 nexus
 *.exe
 .DS_Store
+
+release/

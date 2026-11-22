@@ -89,3 +89,14 @@ $('#desktopWSB').addEventListener('click',async()=>{
     notice('Шаблон Windows Sandbox создан: сеть, общий диск, буфер обмена, камера и микрофон отключены. Нужна поддерживаемая редакция Windows.');
   } catch(e) {notice(e.message,true)}
 });
+
+$('#subscriptionForm').addEventListener('submit', async e => {
+ e.preventDefault(); const form=e.currentTarget; setBusy(form,true);
+ $('#subscriptionResult').textContent='Проверяем…';
+ try {
+  const data=fields(form);
+  const result=await request('/api/subscription-preview','POST',{link:data.link,consent:data.consent==='on'});
+  $('#subscriptionResult').textContent=Object.entries(result.protocols).map(([p,n])=>`${p}: ${n}`).join(' · ')+' — форматы распознаны; узлы не проверены, VPN не подключён.';
+ } catch(error) { $('#subscriptionResult').textContent=error.message; }
+ finally { form.elements.link.value=''; setBusy(form,false); }
+});

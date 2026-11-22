@@ -17,7 +17,7 @@ for os in windows darwin linux; do
     echo "Building ${os}/${arch}..."
     GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$dest/NEXUS-Connect${suffix}" .
     GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$dest/NEXUS-Shield${suffix}" ./cmd/nexus-shield
-    cp packaging/START_RU.md "$dest/README_RU.md"
+    cp packaging/RELEASE_0.5.6_RU.md "$dest/README_RU.md"
     case "$os" in
       windows)
         (cd "$dest" && zip -q -9 -r "$OLDPWD/release/NEXUS-Windows-x64.zip" .)
@@ -28,7 +28,7 @@ for os in windows darwin linux; do
         mv "$dest/NEXUS-Connect" "$app/Contents/MacOS/NEXUS-Connect"
         mv "$dest/NEXUS-Shield" "$app/Contents/Resources/NEXUS-Shield"
         cp packaging/Info.plist "$app/Contents/Info.plist"
-        cp packaging/START_RU.md "$tmp/macos-$arch/README_RU.md"
+        cp packaging/RELEASE_0.5.6_RU.md "$tmp/macos-$arch/README_RU.md"
         (cd "$tmp/macos-$arch" && zip -q -y -9 -r "$OLDPWD/release/NEXUS-macOS-$arch.zip" .)
         ;;
       linux)
