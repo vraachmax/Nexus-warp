@@ -43,3 +43,13 @@ input,textarea{display:block;width:100%;min-width:0;background:#111c21;border:1p
 .nav-symbol{font-size:0}
 .nav-svg{display:block;width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vector-effect:non-scaling-stroke}
 @media(max-width:780px){.nav-svg{width:15px;height:15px}}
+
+/* Shared mountain header on VPN, AI, Shield, Diagnostics and Settings. */
+.scene-heading{position:relative;overflow:hidden;isolation:isolate;min-height:160px;padding:25px 28px;border-radius:13px;border:1px solid #3c5359;background:#1b2b32;align-items:center}
+.scene-heading>.mountain-art{z-index:-2;opacity:.92}
+.scene-heading:after{content:"";position:absolute;z-index:-1;inset:0;pointer-events:none;background:linear-gradient(90deg,#0e1a1de8 0%,#101c20ab 55%,#101b1e52),linear-gradient(0deg,#111b21a8,transparent 85%)}
+.scene-heading>div,.scene-heading>.pill{position:relative;z-index:1}
+.scene-heading .overline{color:#86b4b7}
+.scene-heading h1{color:#f0f5f6;text-shadow:0 1px 5px #0007}
+.scene-heading p{color:#d1dddf}
+@media(max-width:780px){.scene-heading{min-height:160px;padding:20px}.scene-heading>.pill{align-self:flex-start}}
