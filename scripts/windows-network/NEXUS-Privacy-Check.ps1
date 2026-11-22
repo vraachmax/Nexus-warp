@@ -74,7 +74,7 @@ function Read-Snapshot {
         DNSOtherPath=$dnsOutside
     }
 }
-function Compare([string]$a,[string]$b) {
+function Compare-RouteState([string]$a,[string]$b) {
     if($a -eq 'unknown' -or $b -eq 'unknown') {return 'НЕИЗВЕСТНО'}
     if($a -eq $b) {return 'БЕЗ ИЗМЕНЕНИЙ'}
     return 'ИЗМЕНИЛОСЬ'
@@ -113,9 +113,9 @@ function Review-On($s) {
 }
 function Review-Off($on,$off) {
     Record '--- После ручного отключения VPN: только локальные проверки ---'
-    Record ('IPv4 маршрут 1.1.1.1: '+(Compare $on.V4a $off.V4a))
-    Record ('IPv4 маршрут 9.9.9.9: '+(Compare $on.V4b $off.V4b))
-    Record ('IPv6 маршрут: '+(Compare $on.V6 $off.V6))
+    Record ('IPv4 маршрут 1.1.1.1: '+(Compare-RouteState $on.V4a $off.V4a))
+    Record ('IPv4 маршрут 9.9.9.9: '+(Compare-RouteState $on.V4b $off.V4b))
+    Record ('IPv6 маршрут: '+(Compare-RouteState $on.V6 $off.V6))
     if($off.V4a -ne 'unknown' -or $off.V4b -ne 'unknown') {
         Record '[ПРЕДУПРЕЖДЕНИЕ] Без VPN Windows имеет маршрут к внешним IPv4 адресам. Реальная блокировка фаерволом НЕ проверена.'
     } else { Record '[НЕИЗВЕСТНО] Маршрут IPv4 не найден; это НЕ доказывает работу kill switch.' }
@@ -159,9 +159,9 @@ function OptIn-Probes {
 function Test-Fake {
     $on=[pscustomobject]@{V4a='7|0.0.0.0/1'; V4b='7|0.0.0.0/1';V6='10|::/0';V4Index=7;V6Index=10;V6Default='yes';DNS='available';DNSCount=2;DNSOtherPath='different-interface'}
     $off=[pscustomobject]@{V4a='2|0.0.0.0/0';V4b='2|0.0.0.0/0';V6='unknown';V4Index=2;V6Index=$null;V6Default='no';DNS='available';DNSCount=1;DNSOtherPath='same-or-no-route'}
-    if((Compare $on.V4a $off.V4a) -ne 'ИЗМЕНИЛОСЬ'){throw 'Mismatch change'}
-    if((Compare $on.V4b $on.V4b) -ne 'БЕЗ ИЗМЕНЕНИЙ'){throw 'Mismatch equality'}
-    if((Compare $on.V6 $off.V6) -ne 'НЕИЗВЕСТНО'){throw 'Mismatch unknown'}
+    if((Compare-RouteState $on.V4a $off.V4a) -ne 'ИЗМЕНИЛОСЬ'){throw 'Mismatch change'}
+    if((Compare-RouteState $on.V4b $on.V4b) -ne 'БЕЗ ИЗМЕНЕНИЙ'){throw 'Mismatch equality'}
+    if((Compare-RouteState $on.V6 $off.V6) -ne 'НЕИЗВЕСТНО'){throw 'Mismatch unknown'}
     Review-On $on
     Review-Off $on $off
     if(-not (($script:Notes -join ' ') -match 'ПРЕДУПРЕЖДЕНИЕ')){throw 'No warning on fallback'}
