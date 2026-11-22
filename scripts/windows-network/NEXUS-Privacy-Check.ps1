@@ -1,4 +1,4 @@
-# NEXUS Privacy Check 0.5.4 — Windows only, non-elevated, no system changes.
+﻿# NEXUS Privacy Check 0.5.4 — Windows only, non-elevated, no system changes.
 # Default path uses only local APIs. Internet request requires separate numeric consent.
 [CmdletBinding()]
 param([switch]$SelfTest,[switch]$SnapshotTest)
