@@ -106,7 +106,7 @@
 
 - [x] Принято продуктовое решение: импорт личной подписки/ключа стороннего VPN, UX по образцу Happ, без продажи собственных серверов.
 - [x] Определены схемы import, security gating, auto-ranking, strict pinning, fail-closed и принцип отсутствия автоматического direct fallback.
-- [ ] Offline inspector стандартных share URI/HTTPS subscription + unit-tested selector, без подключения к сети.
+- [x] **Первая offline-библиотека в Go**: распознавание протокола share URI/HTTPS URL без сетевой загрузки, рейтинг искусственных узлов только после жёстких проверок и strict pin без автоматического переключения; локально пройдены Go 1.23 `go test` / `go vet`. **Не является живым VPN-клиентом и не подключена к VM.**
 - [ ] Безопасная загрузка подписок: HTTPS/TLS, запрет SSRF/redirect/DNS rebinding, ограничение данных, секретное хранилище.
 - [ ] Поддержка совместимого ядра Xray/sing-box и только проверенных транспортых профилей; `happ://crypto` исследовать отдельно.
 - [ ] Изолированные health probes на каждом узле: egress внутри VM, DNS, IPv6, transport/auth, latency/jitter/loss/stability.
