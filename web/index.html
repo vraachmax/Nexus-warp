@@ -9,17 +9,25 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" class="icon-defs" aria-hidden="true">
+  <symbol id="nx-home" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="nx-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+  <symbol id="nx-sparkles" viewBox="0 0 24 24"><path d="m12 2 1.9 6.1L20 10l-6.1 1.9L12 18l-1.9-6.1L4 10l6.1-1.9zM19 17l.7 2.3L22 20l-2.3.7L19 23l-.7-2.3L16 20l2.3-.7z"/></symbol>
+  <symbol id="nx-box" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5zM3 7v10l9 5 9-5V7M12 12v10"/></symbol>
+  <symbol id="nx-activity" viewBox="0 0 24 24"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  <symbol id="nx-settings" viewBox="0 0 24 24"><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9 7 7m10 10 2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/><circle cx="12" cy="12" r="5"/></symbol>
+</svg>
 <div class="app-shell">
   <aside class="sidebar" aria-label="Основная навигация">
     <div class="brand"><span class="brand-mark" aria-hidden="true">N</span><div><strong>NEXUS</strong><small>ЦИФРОВОЕ ПРОСТРАНСТВО</small></div></div>
     <div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>
     <nav class="side-nav" aria-label="Разделы приложения">
-      <button type="button" class="nav-button selected" id="homeMode" data-view="home" aria-current="page"><span class="nav-symbol">⌂</span> Главная</button>
-      <button type="button" class="nav-button" id="vpnMode" data-view="vpn"><span class="nav-symbol">◇</span> VPN</button>
-      <button type="button" class="nav-button" id="aiMode" data-view="ai"><span class="nav-symbol">✳</span> AI-пространство <span class="nav-mini">SOON</span></button>
-      <button type="button" class="nav-button" id="shieldMode" data-view="shield"><span class="nav-symbol">⬡</span> Shield</button>
-      <button type="button" class="nav-button" id="diagnosticsMode" data-view="diagnostics"><span class="nav-symbol">⌁</span> Диагностика</button>
-      <button type="button" class="nav-button" id="settingsMode" data-view="settings"><span class="nav-symbol">⚙</span> Настройки</button>
+      <button type="button" class="nav-button selected" id="homeMode" data-view="home" aria-current="page"><span class="nav-symbol"><svg class="nav-svg" aria-hidden="true"><use href="#nx-home"></use></svg></span> Главная</button>
+      <button type="button" class="nav-button" id="vpnMode" data-view="vpn"><span class="nav-symbol"><svg class="nav-svg" aria-hidden="true"><use href="#nx-shield"></use></svg></span> VPN</button>
+      <button type="button" class="nav-button" id="aiMode" data-view="ai"><span class="nav-symbol"><svg class="nav-svg" aria-hidden="true"><use href="#nx-sparkles"></use></svg></span> AI-пространство <span class="nav-mini">SOON</span></button>
+      <button type="button" class="nav-button" id="shieldMode" data-view="shield"><span class="nav-symbol"><svg class="nav-svg" aria-hidden="true"><use href="#nx-box"></use></svg></span> Shield</button>
+      <button type="button" class="nav-button" id="diagnosticsMode" data-view="diagnostics"><span class="nav-symbol"><svg class="nav-svg" aria-hidden="true"><use href="#nx-activity"></use></svg></span> Диагностика</button>
+      <button type="button" class="nav-button" id="settingsMode" data-view="settings"><span class="nav-symbol"><svg class="nav-svg" aria-hidden="true"><use href="#nx-settings"></use></svg></span> Настройки</button>
     </nav>
     <div class="side-bottom">
       <div class="rail-status"><span class="status-dot neutral" id="light"></span><span id="sideStatus">Проверяем локальный контроллер…</span></div>
