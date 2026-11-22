@@ -102,6 +102,20 @@
 
 [ADR-001: Secure AI VM](docs/ADR_001_SECURE_AI_VM_RU.md) · [Сетевая задача #8](https://github.com/vraachmax/Nexus-warp/issues/8).
 
+### P0-C. Bring Your Own VPN Hub + automatic verified node selection (22.11.2026)
+
+- [x] Принято продуктовое решение: импорт личной подписки/ключа стороннего VPN, UX по образцу Happ, без продажи собственных серверов.
+- [x] Определены схемы import, security gating, auto-ranking, strict pinning, fail-closed и принцип отсутствия автоматического direct fallback.
+- [ ] Offline inspector стандартных share URI/HTTPS subscription + unit-tested selector, без подключения к сети.
+- [ ] Безопасная загрузка подписок: HTTPS/TLS, запрет SSRF/redirect/DNS rebinding, ограничение данных, секретное хранилище.
+- [ ] Поддержка совместимого ядра Xray/sing-box и только проверенных транспортых профилей; `happ://crypto` исследовать отдельно.
+- [ ] Изолированные health probes на каждом узле: egress внутри VM, DNS, IPv6, transport/auth, latency/jitter/loss/stability.
+- [ ] Закрепление идентификатора проверенного узла: при недоступности => BLOCKED, а не смена IP; auto failover только при явном согласии и после полного security gate.
+- [ ] End-to-end: гостевой трафик никогда не выходит напрямую, даже при VPN-down, перезагрузке, изменении подписки и падении UI/сервиса.
+- [ ] Красивый нативный интерфейс импорта, рейтинга и одной кнопки старта. Часовой пояс — отдельно от реального UTC-времени.
+
+**Статус: техническая спецификация, не готовая защита.** [ADR-002 VPN Hub](docs/ADR_002_BRING_YOUR_OWN_VPN_HUB_RU.md).
+
 ## 1. Стратегия и принципы
 
 **Четыре модуля, одна экосистема:**

@@ -109,4 +109,8 @@ READY → STOPPING → OFF
 - Codex: https://github.com/openai/codex
 - Claude Code: https://github.com/anthropics/claude-code
 
+## Дополнение: сторонние VPN-подписки и привязка узла
+
+Выбираем **Bring Your Own VPN Hub**: вместо требования собственного сервера пользователь может импортировать подписку стороннего провайдера, пройти проверки узлов, закрепить лучший допустимый узел, запускать VM только с ним. Подробные форматы, защита от вредоносных подписок, условия выбора, режимы pin/failover и границы доверия в [ADR-002](ADR_002_BRING_YOUR_OWN_VPN_HUB_RU.md). **Ни один сторонний прокси сам по себе не доказывает full-tunnel защиты VM**. Требуется отдельный gateway E2E и fail-closed.
+
 **Не сделано на дату решения:** persistent VM, GUI, настоящий enforceable gateway/kill switch, интеграция Sota guest egress, Claude/Codex preprovision, IP/timezone auto-switch. Пока лишь выбран дизайн и подготовлены acceptance tests.
