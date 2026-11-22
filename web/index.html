@@ -1,44 +1,113 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>NEXUS</title><link rel="stylesheet" href="/style.css"></head>
-<body><div class="app"><header><div class="wordmark">N<span>EXUS</span></div><span class="version">0.5.7 · Preview</span></header>
-<nav aria-label="Режим приложения"><button class="mode selected" id="vpnMode" aria-pressed="true">VPN</button><button class="mode" id="aiMode" aria-pressed="false">Нейросетевое пространство</button></nav>
-<main><div id="notice" class="notice hidden" role="alert"></div>
-<div id="vpnView"><div class="intro"><span class="status-dot"></span><span id="statState">Проверяем состояние…</span><h1>Ваше подключение</h1><p>Свой провайдер. Одна ссылка.</p></div>
-  <section class="pane"><h2>Добавить подписку</h2><p class="muted">Вставьте ссылку от вашего провайдера. В этой версии доступна проверка формата, подключение появится позже.</p><form id="subscriptionForm"><label>Ссылка подписки<input name="link" type="password" required autocomplete="off" maxlength="16384" placeholder="https://…"></label><label><input name="consent" type="checkbox" required> Разрешаю запрос к провайдеру. Он увидит мой IP.</label><button type="submit" class="btn primary">Проверить подписку</button></form><p id="subscriptionResult" role="status"></p></section>
-<details class="advanced"><summary>Дополнительно · WireGuard и диагностика</summary><div class="technical"><div class="stats"><span id="statProfiles"></span> профилей · <span id="statOS"></span><span id="sideStatus" class="hidden"></span><span id="light" class="hidden"></span></div>  <section><div class="section-head"><div><span class="eyebrow">01 / CONNECTIONS</span><h2>Ваши подключения</h2></div><button id="refresh" class="btn subtle">↻ Обновить</button></div><div id="profiles" class="profiles"><div class="empty">Пока нет профилей. Создайте первый сервер ниже.</div></div></section>
-  <div class="two-col"><section class="pane"><span class="eyebrow">02 / SELF HOSTED</span><h2>Создать свою сеть</h2><p class="muted">Создадим настоящие криптографические ключи и два профиля: для вашего сервера и устройства.</p><form id="createForm"><label>Название подключения<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" value="nexus1" autocomplete="off"></label><label>IP или домен вашего VPS<input name="host" required placeholder="vpn.example.com" autocomplete="off"></label><label>UDP-порт<input name="port" type="number" min="1" max="65535" value="51820" required></label><button class="btn primary" type="submit">Создать ключи и конфигурации →</button></form></section>
-  <section class="pane"><span class="eyebrow">03 / EXISTING TUNNEL</span><h2>Импортировать профиль</h2><p class="muted">Есть готовый WireGuard-конфиг? Загрузите его в локальный каталог.</p><form id="importForm"><label>Название подключения<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" placeholder="myvpn" autocomplete="off"></label><label>Конфигурация WireGuard<textarea name="config" rows="7" required placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = ...&#10;&#10;[Peer]&#10;PublicKey = ..."></textarea></label><button class="btn outline" type="submit">Импортировать профиль</button></form></section></div>
-  <section id="privacy" class="pane privacy-panel"><div class="section-head"><div><span class="eyebrow">04 / PRIVACY SHIELD</span><h2>Защита даже с другим VPN</h2></div><span class="privacy-pill">НЕ НУЖНА ПОДПИСКА</span></div>
-    <p class="muted">Отдельное расширение NEXUS Shield работает в Chromium-браузере независимо от WireGuard или нашего приложения. Управляет ограничениями WebRTC и геолокации, а также помогает проверить сигналы браузера.</p>
-    <div class="privacy-grid"><div><span>Часовой пояс браузера</span><strong id="privacyTimeZone">—</strong></div><div><span>Языки браузера</span><strong id="privacyLanguages">—</strong></div><div><span>Разрешение геопозиции этой панели</span><strong id="privacyGeo">—</strong></div></div>
-    <p class="muted">Показаны только локальные сигналы этой вкладки, не результат для других сайтов. Никаких данных на сервер NEXUS не отправляется. Само приложение не меняет IP, часовой пояс или настройки другого VPN.</p>
-    <p class="muted"><b>Установка:</b> откройте ZIP-архив NEXUS Connect, распакуйте <code>extension/privacy-shield</code>, в Chrome откройте <code>chrome://extensions</code> → «Режим разработчика» → «Загрузить распакованное». Подробности в <code>docs/PRIVACY_SHIELD_RU.md</code>.</p>
-  </section>
-  <section id="desktop" class="pane desktop-panel">
-    <div class="section-head"><div><span class="eyebrow">05 / DESKTOP SHIELD</span><h2>Защита нативных приложений и MCP</h2></div><span class="privacy-pill">ИЗОЛЯЦИЯ</span></div>
-    <p class="muted">Отдельный запуск программы в ограниченной среде. Доступ к диску, сети и системным сервисам выдаётся только в рамках песочницы. Не перехватывает и не ограничивает программы, уже запущенные вне неё.</p>
-    <div class="desktop-grid">
-      <div class="desktop-tile"><span>Текущая система</span><strong id="desktopOS">Проверяем…</strong></div>
-      <div class="desktop-tile"><span>Механизм защиты</span><strong id="desktopMode">—</strong></div>
-      <div class="desktop-tile"><span>Реальная готовность</span><strong id="desktopReady">—</strong></div>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#10171a">
+  <title>NEXUS — Ваше цифровое пространство</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar" aria-label="Основная навигация">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">N</span><div><strong>NEXUS</strong><small>ЦИФРОВОЕ ПРОСТРАНСТВО</small></div></div>
+    <div class="nav-caption">РАБОЧАЯ ОБЛАСТЬ</div>
+    <nav class="side-nav" aria-label="Разделы приложения">
+      <button type="button" class="nav-button selected" id="homeMode" data-view="home" aria-current="page"><span class="nav-symbol">⌂</span> Главная</button>
+      <button type="button" class="nav-button" id="vpnMode" data-view="vpn"><span class="nav-symbol">◇</span> VPN</button>
+      <button type="button" class="nav-button" id="aiMode" data-view="ai"><span class="nav-symbol">✳</span> AI-пространство <span class="nav-mini">SOON</span></button>
+      <button type="button" class="nav-button" id="shieldMode" data-view="shield"><span class="nav-symbol">⬡</span> Shield</button>
+      <button type="button" class="nav-button" id="diagnosticsMode" data-view="diagnostics"><span class="nav-symbol">⌁</span> Диагностика</button>
+      <button type="button" class="nav-button" id="settingsMode" data-view="settings"><span class="nav-symbol">⚙</span> Настройки</button>
+    </nav>
+    <div class="side-bottom">
+      <div class="rail-status"><span class="status-dot neutral" id="light"></span><span id="sideStatus">Проверяем локальный контроллер…</span></div>
+      <p>Управление работает локально на этом устройстве. Подключение не означает проверку утечек.</p>
+      <span class="rail-version">NEXUS · 0.5.7 PREVIEW</span>
     </div>
-    <p class="muted" id="desktopNetwork">—</p>
-    <div class="desktop-actions"><button id="desktopRefresh" class="btn subtle" type="button">↻ Проверить возможности</button><button id="desktopWSB" class="btn outline" type="button">Скачать Windows Sandbox (.wsb)</button></div>
-    <div class="desktop-warning"><b>Важно:</b> в режиме с интернетом приложение всё ещё может передать IP, сетевые данные, информацию из открытых файлов или данные аккаунта. Любые разрешения, ранее выданные реальному процессу, NEXUS не отзывает.</div>
-    <details><summary>Как безопасно запускать MCP на Linux</summary>
-      <p class="muted">Скачайте бинарник <code>nexus-shield-linux-amd64</code> из папки <code>dist</code>, установите <code>bwrap</code>. Затем запускайте MCP-сервер как дочерний процесс, а не выдавайте ему весь диск.</p>
-      <pre>nexus-shield launch --workspace=/путь/к/проекту -- /usr/bin/node /workspace/server.js</pre>
-      <p class="muted">По умолчанию сеть отключена, рабочая папка доступна только для чтения. Для MCP с доступом к интернету существует явный флаг <code>--online</code>, но это ослабляет защиту.</p>
-    </details>
-    <details><summary>Protected AI Workspace 0.4: Claude Code с отдельным диском</summary>
-      <p class="muted">На Linux подготовьте отдельную копию проекта (секреты и ссылки на файлы вне проекта пропускаются). Только эта копия будет доступна терминальному Claude и его дочерним локальным MCP. Приложение и проект надо запускать внутри песочницы.</p>
-      <pre>nexus-shield workspace-prepare --source=/home/user/my-app --output=/home/user/nexus-my-app
-nexus-shield workspace-run --bundle=/home/user/nexus-my-app -- /usr/bin/env
-nexus-shield workspace-changes --bundle=/home/user/nexus-my-app</pre>
-      <p class="muted">Для Claude Code потребуется отдельная установка и авторизация внутри среды, а также явное разрешение сети. В режиме онлайн NEXUS 0.4 ещё не ограничивает исходящий IP/DNS и не гарантирует приватность региона. Windows/macOS: полноценный VM launcher ещё не реализован. Подробности: docs/PROTECTED_AI_WORKSPACE_RU.md.</p>
-    </details>
-  </section>
-  <section id="result" class="pane result hidden"><div class="section-head"><div><span class="eyebrow">SERVER CONFIG GENERATED</span><h2>Конфигурация сервера</h2></div><button id="copyServer" class="btn subtle">Копировать</button></div><p class="muted">Это секрет: содержит приватный ключ сервера. Перенесите файл на свой VPS по защищённому каналу и настройте NAT по инструкции README.</p><pre id="serverConf"></pre></section>
-</div></details></div>
-<div id="aiView" hidden><div class="intro"><span class="badge">В разработке</span><h1>Пространство для ваших ИИ</h1><p>Отдельная среда. Ваши проекты и аккаунты остаются с вами.</p></div><section class="pane ai-card"><div class="space-icon">✳</div><h2>Один раз настроить.<br>Продолжать каждый день.</h2><p class="muted">Постоянная виртуальная машина с браузером, Claude и Codex. Сохранение входов и работа через выбранный VPN.</p><button class="btn primary" disabled>Создать пространство</button><p class="caption">Пока недоступно: запуск ВМ и сохранение сессий ещё не реализованы.</p></section></div>
-</main><footer>Ваше пространство. Ваш выбор.<span>Локальное приложение</span></footer></div><script src="/app.js" defer></script></body></html>
+  </aside>
+
+  <div class="main-column">
+    <header class="topbar">
+      <div class="topbar-left"><span class="wordmark-mobile">NEXUS</span><span class="crumb">NEXUS <span>/</span> <strong id="currentSection">Главная</strong></span></div>
+      <div class="topbar-right"><span class="preview-tag">PREVIEW 0.5.7</span><span class="local-tag"><span class="tiny-dot"></span>Локальная панель</span><button type="button" class="icon-button" id="globalRefresh" aria-label="Обновить данные" title="Обновить данные">↻</button></div>
+    </header>
+    <main class="content">
+      <div id="notice" class="notice hidden" role="alert"></div>
+
+      <div id="homeView" class="view">
+        <div class="landscape-hero">
+          <svg class="mountain-art" viewBox="0 0 1280 380" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#334450"/><stop offset=".46" stop-color="#49525a"/><stop offset="1" stop-color="#152a2d"/></linearGradient><linearGradient id="distant" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#7c7e7e"/><stop offset="1" stop-color="#223739"/></linearGradient><linearGradient id="near" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#2e444a"/><stop offset="1" stop-color="#111d20"/></linearGradient></defs>
+            <rect width="1280" height="380" fill="url(#sky)"/>
+            <path d="M0 197L100 177L180 126L233 170L302 82L343 135L401 102L463 174L540 65L593 112L652 70L695 155L764 85L804 138L860 103L956 180L1055 91L1128 160L1212 125L1280 183V380H0Z" fill="#7a8588" opacity=".42"/>
+            <path d="M0 253L116 206L215 235L298 154L328 173L384 141L445 225L536 112L579 144L639 106L695 202L769 141L866 227L951 167L1013 191L1122 132L1193 210L1280 171V380H0Z" fill="url(#distant)" opacity=".85"/>
+            <path d="M0 282L124 230L235 257L346 212L457 275L559 207L629 260L718 207L797 256L876 214L979 272L1085 211L1195 244L1280 207V380H0Z" fill="url(#near)"/>
+            <path d="M0 310L135 269L245 292L392 256L505 295L640 259L739 305L890 250L1036 302L1174 247L1280 272V380H0Z" fill="#101d21" opacity=".78"/>
+            <path d="M0 330Q280 301 510 320T920 303T1280 311V380H0Z" fill="#10191d" opacity=".75"/>
+          </svg>
+          <div class="hero-vignette"></div>
+          <div class="hero-copy"><span class="overline">ВАШЕ ПРОСТРАНСТВО. ВАШИ ПРАВИЛА.</span><h1>Добро пожаловать<br>в NEXUS</h1><p>Управление подключениями, проверка сети и инструменты изоляции в одном приложении.</p><div class="hero-status"><span class="status-dot neutral"></span><span id="statState">Получаем состояние сети…</span><span class="hero-separator">·</span> <span id="heroPlatform">Локальная проверка</span></div></div>
+        </div>
+        <div class="section-title"><div><span class="overline">ВОЗМОЖНОСТИ</span><h2>Ваш центр управления</h2></div><span class="subdued">Всё необходимое под рукой</span></div>
+        <div class="feature-grid">
+          <article class="feature-card"><div class="feature-icon teal">◇</div><span class="feature-state">ДОСТУПНО ЧАСТИЧНО</span><h3>VPN</h3><p>Собственные WireGuard-профили и проверка ссылок подписки. Управление туннелями на Linux.</p><button class="text-action" type="button" data-go="vpn">Открыть VPN <span>→</span></button></article>
+          <article class="feature-card"><div class="feature-icon neutral-icon">✳</div><span class="feature-state">В РАЗРАБОТКЕ</span><h3>AI-пространство</h3><p>Планируемая постоянная виртуальная среда с браузером и выбранным VPN-маршрутом.</p><button class="text-action" type="button" data-go="ai">Узнать больше <span>→</span></button></article>
+          <article class="feature-card"><div class="feature-icon neutral-icon">⬡</div><span class="feature-state">ЭКСПЕРИМЕНТАЛЬНО</span><h3>Shield</h3><p>Инструменты ограничения доступа приложений и отдельное расширение для Chromium.</p><button class="text-action" type="button" data-go="shield">Открыть Shield <span>→</span></button></article>
+        </div>
+        <div class="overview-strip"><div><span class="strip-label">ЛОКАЛЬНЫЙ КОНТРОЛЛЕР</span><strong id="homeController">Проверяем…</strong></div><div><span class="strip-label">ПРОФИЛИ WIREGUARD</span><strong id="homeProfiles">—</strong></div><div><span class="strip-label">ПЛАТФОРМА</span><strong id="homeOS">—</strong></div><button type="button" class="btn secondary" data-go="diagnostics">Диагностика <span>→</span></button></div>
+      </div>
+
+      <div id="vpnView" class="view" hidden>
+        <div class="page-heading"><div><span class="overline">NEXUS CONNECT</span><h1>VPN и подключения</h1><p>Ваши серверы и подписки. Управление без стороннего аккаунта NEXUS.</p></div><span class="pill amber">PREVIEW · НЕ ПОЛНЫЙ VPN-КЛИЕНТ</span></div>
+        <div class="connection-banner"><div><span class="overline">СОСТОЯНИЕ СЕТИ</span><h2 id="vpnHeroStatus">Проверяем интерфейсы…</h2><p id="vpnHeroHint">Статус интерфейса сам по себе не подтверждает доступ к интернету.</p></div><div class="connection-symbol" aria-hidden="true">◇</div></div>
+        <div class="two-panel">
+          <section class="pane"><div class="pane-head"><div><span class="overline">ВАША ПОДПИСКА</span><h2>Проверить VPN-ссылку</h2></div><span class="pill">ПРОВЕРКА ФОРМАТА</span></div><p class="muted">Поддерживается анализ HTTPS-подписки. Подключение по ссылке и проверка скорости узлов ещё не реализованы.</p>
+            <form id="subscriptionForm"><label>Ссылка провайдера<input name="link" type="password" required autocomplete="off" maxlength="16384" placeholder="https://provider.example/subscription"></label><label class="check-label"><input name="consent" type="checkbox" required> Разрешаю запрос к провайдеру. Провайдер увидит мой IP-адрес.</label><button class="btn primary" type="submit">Проверить подписку</button></form><p id="subscriptionResult" class="form-feedback" role="status"></p>
+          </section>
+          <section class="pane"><div class="pane-head"><div><span class="overline">ЛОКАЛЬНЫЕ ПРОФИЛИ</span><h2>WireGuard</h2></div><button id="refresh" class="btn small secondary" type="button">↻ Обновить</button></div><div id="profiles" class="profiles"><div class="empty">Загрузка профилей…</div></div><div class="pane-footnote">Кнопка «Подключить» использует wg-quick и работает только на Linux с нужными правами. Состояние туннеля ≠ тест на утечки.</div></section>
+        </div>
+        <details class="advanced"><summary>Дополнительно: создать или импортировать профиль <span>⌄</span></summary>
+          <div class="two-panel advanced-grid">
+            <section class="pane"><h2>Свой WireGuard-сервер</h2><p class="muted">Сгенерируем ключи и конфигурации локально. Развёртывание на VPS выполняется отдельно.</p><form id="createForm"><label>Название<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" value="nexus1" autocomplete="off"></label><label>IP или домен VPS<input name="host" required placeholder="vpn.example.com" autocomplete="off"></label><label>UDP-порт<input name="port" type="number" min="1" max="65535" value="51820" required></label><button class="btn primary" type="submit">Создать конфигурации</button></form></section>
+            <section class="pane"><h2>Импорт WireGuard</h2><p class="muted">Принимаются проверенные однопиринговые конфигурации без shell-команд.</p><form id="importForm"><label>Название<input name="name" required pattern="[A-Za-z0-9_-]{1,15}" maxlength="15" placeholder="myvpn" autocomplete="off"></label><label>Содержимое .conf<textarea name="config" rows="7" required placeholder="[Interface]&#10;PrivateKey = ...&#10;Address = ...&#10;&#10;[Peer]&#10;PublicKey = ..."></textarea></label><button class="btn secondary" type="submit">Импортировать профиль</button></form></section>
+          </div>
+        </details>
+        <section id="result" class="pane result hidden"><div class="pane-head"><h2>Секретная конфигурация сервера</h2><button id="copyServer" class="btn small secondary" type="button">Копировать</button></div><p class="muted">Содержит приватный ключ. Никому не отправляйте. На VPS требуется отдельная настройка.</p><pre id="serverConf"></pre></section>
+      </div>
+
+      <div id="aiView" class="view" hidden>
+        <div class="page-heading"><div><span class="overline">NEXUS AI WORKSPACE</span><h1>AI-пространство</h1><p>Отдельная среда для работы с ИИ, проектами и инструментами разработки.</p></div><span class="pill amber">В РАЗРАБОТКЕ</span></div>
+        <section class="ai-hero pane"><div><span class="overline">ЗАЩИЩЁННАЯ РАБОЧАЯ СРЕДА</span><h2>Свои инструменты.<br>Отдельное пространство.</h2><p class="muted">Мы проектируем постоянную VM с собственным браузером, сохранением сессий и сетевой политикой. Пока это цель продукта, а не работающая функция Windows-приложения.</p><button class="btn secondary" disabled>Запустить пространство · скоро</button></div><div class="ai-illustration" aria-hidden="true"><span class="ai-layer a">⌘</span><span class="ai-layer b">▣</span><span class="ai-layer c">✳</span></div></section>
+        <div class="section-title"><div><span class="overline">ПЛАНИРУЕМЫЕ ВОЗМОЖНОСТИ</span><h2>Всё для отдельной сессии</h2></div></div>
+        <div class="tool-grid"><div class="tool-card"><span>◉</span><strong>Браузер</strong><small>Постоянный профиль · планируется</small></div><div class="tool-card"><span>✳</span><strong>Claude</strong><small>Изолированная среда · планируется</small></div><div class="tool-card"><span>⌘</span><strong>Codex</strong><small>Интеграция · планируется</small></div><div class="tool-card"><span>⌁</span><strong>MCP</strong><small>CLI-изоляция на Linux · экспериментально</small></div></div>
+        <div class="info-callout"><span class="info-glyph">i</span><p>Уже существует экспериментальный Linux CLI для изоляции процессов и отдельных копий проектов. Запуска постоянной VM через интерфейс, Windows-VM и принудительного VPN-маршрута пока нет.</p></div>
+      </div>
+
+      <div id="shieldView" class="view" hidden>
+        <div class="page-heading"><div><span class="overline">NEXUS SHIELD</span><h1>Изоляция и приватность</h1><p>Экспериментальные инструменты для управления доступом приложений.</p></div><span class="pill amber">ЭКСПЕРИМЕНТАЛЬНО</span></div>
+        <section id="desktop" class="pane"><div class="pane-head"><div><span class="overline">DESKTOP SHIELD</span><h2>Возможности этой системы</h2></div><button id="desktopRefresh" class="btn small secondary" type="button">↻ Проверить</button></div><div class="mini-stats"><div><span>Платформа</span><strong id="desktopOS">—</strong></div><div><span>Механизм</span><strong id="desktopMode">—</strong></div><div><span>Статус</span><strong id="desktopReady">—</strong></div></div><p id="desktopNetwork" class="muted">Получаем сведения…</p><button id="desktopWSB" class="btn secondary" type="button">Скачать offline Windows Sandbox (.wsb)</button><p class="pane-footnote">Скачивается только шаблон. Он не запускает VM и не меняет разрешения уже запущенных приложений. Для использования нужна поддержка Windows Sandbox.</p></section>
+        <section id="privacy" class="pane"><div class="pane-head"><div><span class="overline">PRIVACY SHIELD · CHROMIUM</span><h2>Сигналы браузера</h2></div><span class="pill">ТОЛЬКО ЭТА ПАНЕЛЬ</span></div><p class="muted">Это локальные свойства окна NEXUS, не глобальный тест IP/DNS и не статус настроек расширения на других сайтах.</p><div class="mini-stats"><div><span>Часовой пояс</span><strong id="privacyTimeZone">—</strong></div><div><span>Языки</span><strong id="privacyLanguages">—</strong></div><div><span>Геолокация панели</span><strong id="privacyGeo">—</strong></div></div><p class="pane-footnote">Расширение устанавливается отдельно: <code>extension/privacy-shield</code> из исходников NEXUS в Chromium → Управление расширениями → Режим разработчика.</p></section>
+        <div class="info-callout warning"><span class="info-glyph">!</span><p>Изоляция не гарантирует анонимность и не отключает доступ к сети у приложений, уже запущенных вне песочницы. Для защиты нужна проверка конкретной конфигурации.</p></div>
+      </div>
+
+      <div id="diagnosticsView" class="view" hidden>
+        <div class="page-heading"><div><span class="overline">NEXUS DIAGNOSTICS</span><h1>Диагностика сети</h1><p>Проверяем то, что действительно сообщает локальная система.</p></div><span class="pill">ЛОКАЛЬНЫЕ ДАННЫЕ</span></div>
+        <div class="mini-stats"><div><span>Платформа</span><strong id="statOS">—</strong></div><div><span>Профили</span><strong id="statProfiles">—</strong></div><div><span>Подтверждённые handshake</span><strong id="diagHandshake">—</strong></div></div>
+        <section class="pane"><div class="pane-head"><div><span class="overline">WIREGUARD</span><h2>Состояние контроллера</h2></div><button class="btn small secondary" type="button" data-refresh="1">↻ Обновить</button></div><div class="diagnostics-rows"><div><span>Сетевой движок</span><strong id="diagBackend">—</strong></div><div><span>Активные интерфейсы</span><strong id="diagInterface">—</strong></div><div><span>Последняя диагностика</span><strong id="diagDiagnostic">Проверяем…</strong></div></div></section>
+        <div class="info-callout warning"><span class="info-glyph">!</span><p>Мы не выдаём состояние интерфейса за проверку публичного IP, DNS, IPv6 или защиты от утечек. Для таких заявлений нужны отдельные сетевые испытания.</p></div>
+      </div>
+
+      <div id="settingsView" class="view" hidden>
+        <div class="page-heading"><div><span class="overline">NEXUS SETTINGS</span><h1>О приложении</h1><p>Контроль запуска и текущая версия.</p></div></div>
+        <section class="pane"><div class="diagnostics-rows"><div><span>Версия интерфейса</span><strong>0.5.7 Preview · новый дизайн</strong></div><div><span>Архитектура</span><strong>Локальный Go-контроллер</strong></div><div><span>Адрес управления</span><strong>127.0.0.1 (только это устройство)</strong></div><div><span>Подписанный установщик</span><strong>Пока отсутствует</strong></div></div></section>
+        <div class="info-callout"><span class="info-glyph">i</span><p>При запуске на Windows используется отдельное окно WebView2. NEXUS не включает VPN автоматически, не устанавливает системный сетевой драйвер и не активирует VM при запуске.</p></div>
+      </div>
+    </main>
+    <footer class="footbar"><span>© NEXUS · ПРЕДВАРИТЕЛЬНАЯ ВЕРСИЯ</span><span>Конфигурации и ключи не передаются в облако NEXUS.</span></footer>
+  </div>
+</div>
+<script src="/app.js" defer></script>
+</body>
+</html>
