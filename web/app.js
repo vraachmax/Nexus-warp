@@ -20,6 +20,18 @@ async function refresh() {
   $('#statState').textContent = handshakes ? `${handshakes} обмен ключами` : active ? `${active} без подтверждения` : 'Отключено';
   $('#statProfiles').textContent = String(status.profiles.length);
   $('#statOS').textContent = status.platform.toUpperCase();
+  // Keep product overview and diagnostics bound to the actual local controller.
+  $('#heroPlatform').textContent = status.platform.toUpperCase();
+  $('#homeOS').textContent = status.platform.toUpperCase();
+  $('#homeProfiles').textContent = String(status.profiles.length);
+  $('#homeController').textContent = 'Контроллер отвечает';
+  $('#vpnHeroStatus').textContent = handshakes ? 'Обмен ключами подтверждён' : active ? 'Интерфейс поднят, связь не подтверждена' : 'Нет активного туннеля';
+  $('#vpnHeroHint').textContent = 'Не является проверкой внешнего IP, DNS или защиты от утечек.';
+  $('#diagBackend').textContent = status.backend || '—';
+  $('#diagInterface').textContent = String(active) + ' из ' + String(status.profiles.length);
+  $('#diagHandshake').textContent = String(handshakes);
+  $('#diagDiagnostic').textContent = status.diagnostic || 'wg отвечает. Для проверки интернета нужны отдельные тесты.';
+
   $('#sideStatus').textContent = handshakes ? 'Ключи обменяны · интернет и утечки не проверены' : active ? 'Интерфейс поднят · соединение не доказано' : 'Туннель неактивен';
   // Never display a green protection light until routing/DNS/IPv6 and failure states are verified.
   $('#light').classList.remove('on');
@@ -37,9 +49,9 @@ async function refresh() {
     meta.textContent=(states[p.handshakeState] || 'Состояние неизвестно')+handshake;
     info.append(name,meta);
     const controls = document.createElement('div'); controls.className='profile-controls';
-    const toggle=document.createElement('button');toggle.className='btn '+(p.connected?'subtle':'primary');toggle.textContent=p.connected?'Отключить':'Подключить';
+    const toggle=document.createElement('button');toggle.className='btn '+(p.connected?'subtle':'primary');toggle.textContent=p.connected?'Отключить':'Подключить';toggle.disabled=status.platform!=='linux';toggle.title=status.platform!=='linux'?'Управление WireGuard в текущем MVP доступно только на Linux':'';
     toggle.addEventListener('click',async()=>{toggle.disabled=true;try{await request(p.connected?'/api/disconnect':'/api/connect','POST',{name:p.name});notice('Команда выполнена. Активный интерфейс не гарантирует работающий интернет или успешный handshake.');await refresh();}catch(e){notice(e.message,true)}finally{toggle.disabled=false}});
-    const remove=document.createElement('button');remove.className='btn danger';remove.textContent='Удалить';remove.disabled=p.connected;
+    const remove=document.createElement('button');remove.className='btn danger';remove.textContent='Удалить';remove.disabled=p.connected || status.platform!=='linux';remove.title=status.platform!=='linux'?'Удаление через панель требует проверки интерфейсов wg на Linux':'';
     remove.addEventListener('click',async()=>{if(!confirm(`Удалить профиль ${p.name}?`))return;try{await request('/api/profiles/'+encodeURIComponent(p.name),'DELETE');notice('Профиль удалён.');await refresh()}catch(e){notice(e.message,true)}});
     controls.append(toggle,remove);row.append(info,controls);target.append(row);
   }
@@ -101,13 +113,37 @@ $('#subscriptionForm').addEventListener('submit', async e => {
  finally { form.elements.link.value=''; setBusy(form,false); }
 });
 
+// All screens share one localhost dashboard and the same capability truth.
+const viewNames = ['home', 'vpn', 'ai', 'shield', 'diagnostics', 'settings'];
+const viewTitles = {home:'Главная',vpn:'VPN',ai:'AI-пространство',shield:'Shield',diagnostics:'Диагностика',settings:'Настройки'};
 function switchMode(mode) {
- const vpn=mode==='vpn';
- $('#vpnView').hidden=!vpn; $('#aiView').hidden=vpn;
- for (const [id,active] of [['vpnMode',vpn],['aiMode',!vpn]]) {
-  $('#'+id).classList.toggle('selected',active); $('#'+id).setAttribute('aria-pressed',String(active));
- }
- $('#notice').classList.add('hidden');
+  if (!viewNames.includes(mode)) mode = 'home';
+  for (const name of viewNames) {
+    const panel = document.getElementById(name === 'diagnostics' ? 'diagnosticsView' : name === 'settings' ? 'settingsView' : name === 'shield' ? 'shieldView' : name+'View');
+    panel.hidden = name !== mode;
+  }
+  for (const button of document.querySelectorAll('[data-view]')) {
+    const active = button.dataset.view === mode;
+    button.classList.toggle('selected',active);
+    if (active) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
+  $('#currentSection').textContent = viewTitles[mode];
+  $('#notice').classList.add('hidden');
+  window.scrollTo({top:0,behavior:'instant'});
 }
-$('#vpnMode').addEventListener('click',()=>switchMode('vpn'));
-$('#aiMode').addEventListener('click',()=>switchMode('ai'));
+function navigate(mode) {
+  switchMode(mode);
+  if (window.location.hash !== '#'+mode) window.location.hash=mode;
+}
+document.querySelectorAll('[data-view],[data-go]').forEach(button => {
+  button.addEventListener('click',() => navigate(button.dataset.view || button.dataset.go));
+});
+window.addEventListener('hashchange',()=>switchMode(window.location.hash.slice(1)));
+switchMode(window.location.hash.slice(1) || 'home');
+function updateAll() {
+  return Promise.all([refresh(),refreshDesktopShield()]).catch(error => notice(error.message,true));
+}
+$('#globalRefresh').addEventListener('click', updateAll);
+document.querySelectorAll('[data-refresh]').forEach(button => button.addEventListener('click',updateAll));
+
