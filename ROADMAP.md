@@ -47,7 +47,7 @@
 - [x] Реализован безопасный `.wsb`-генератор, отключающий сеть, буфер, аудио/видео, принтер и GPU; единственный mount — тестовая папка read-only.
 - [x] Подготовлен исполняемый mock terminal/MCP тест для гостя и проба изоляции искусственного host-only sentinel.
 - [x] Пакет и автоматическая проверка структуры WSB через GitHub Actions Windows runner.
-- [ ] **Настоящий Windows Sandbox запуск и результат изоляции на пользовательском Windows Pro** пока не подтверждены. Нужна функция Windows Sandbox и включённая виртуализация.
+- [x] **Windows Pro: реальный запуск Windows Sandbox подтверждён пользователем** — 22.11.2026 синтетические проверки guest-mock-agent.ps1 показали PASS. Это тест работоспособности, не полный аудит безопасности; реальный Claude/MCP и сетевой выход не проверены.
 - [ ] Реальный Claude Code + MCP и использование стороннего VPN внутри Sandbox — отдельные gate; онлайн-доступ пока отключён.
 
 [Windows Pro Sandbox Pilot](scripts/windows-sandbox/README_RU.md) · [Issue #7](https://github.com/vraachmax/Nexus-warp/issues/7).
