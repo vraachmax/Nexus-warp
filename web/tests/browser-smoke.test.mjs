@@ -121,7 +121,7 @@ test('bootstrap shows real backend state without claiming a verified VPN', async
   assert.equal(h.element('homeOS').textContent, 'WINDOWS');
   assert.equal(h.element('vpnHeroStatus').textContent, 'Нет активного туннеля');
   assert.equal(h.element('profiles').children.length, 1);
-  assert.equal(h.element('profiles').children[0].children[1].children[0].disabled, true);
+  assert.equal(h.element('profiles').children[0].children[1].children[0].disabled, false);
   const apiCalls = h.calls.filter(call => call.path.startsWith('/api/') && call.path !== '/api/bootstrap');
   assert.ok(apiCalls.length >= 2);
   for (const call of apiCalls) assert.equal(call.options.headers['X-Nexus-Token'], 'token-for-tests');

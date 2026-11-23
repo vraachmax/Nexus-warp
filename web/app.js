@@ -49,9 +49,9 @@ async function refresh() {
     meta.textContent=(states[p.handshakeState] || 'Состояние неизвестно')+handshake;
     info.append(name,meta);
     const controls = document.createElement('div'); controls.className='profile-controls';
-    const toggle=document.createElement('button');toggle.className='btn '+(p.connected?'subtle':'primary');toggle.textContent=p.connected?'Отключить':'Подключить';toggle.disabled=status.platform!=='linux';toggle.title=status.platform!=='linux'?'Управление WireGuard в текущем MVP доступно только на Linux':'';
+    const toggle=document.createElement('button');toggle.className='btn '+(p.connected?'subtle':'primary');toggle.textContent=p.connected?'Отключить':'Подключить';toggle.disabled=!['linux','windows'].includes(status.platform);toggle.title=!['linux','windows'].includes(status.platform)?'Управление WireGuard в текущем MVP доступно в Windows и Linux':'';
     toggle.addEventListener('click',async()=>{toggle.disabled=true;try{await request(p.connected?'/api/disconnect':'/api/connect','POST',{name:p.name});notice('Команда выполнена. Активный интерфейс не гарантирует работающий интернет или успешный handshake.');await refresh();}catch(e){notice(e.message,true)}finally{toggle.disabled=false}});
-    const remove=document.createElement('button');remove.className='btn danger';remove.textContent='Удалить';remove.disabled=p.connected || status.platform!=='linux';remove.title=status.platform!=='linux'?'Удаление через панель требует проверки интерфейсов wg на Linux':'';
+    const remove=document.createElement('button');remove.className='btn danger';remove.textContent='Удалить';remove.disabled=p.connected || !['linux','windows'].includes(status.platform);remove.title=!['linux','windows'].includes(status.platform)?'Удаление через панель требует проверки интерфейсов wg на Linux':'';
     remove.addEventListener('click',async()=>{if(!confirm(`Удалить профиль ${p.name}?`))return;try{await request('/api/profiles/'+encodeURIComponent(p.name),'DELETE');notice('Профиль удалён.');await refresh()}catch(e){notice(e.message,true)}});
     controls.append(toggle,remove);row.append(info,controls);target.append(row);
   }
@@ -84,6 +84,8 @@ $('#refresh').addEventListener('click',()=>refresh().catch(e=>notice(e.message,t
 // Desktop Shield is capability reporting, NOT an implicit change of OS privacy permissions.
 async function refreshDesktopShield(){
   const s=await request('/api/desktop-shield');
+  $('#shieldLaunch').disabled = s.platform !== 'windows';
+  $('#aiLaunch').querySelector('button').disabled = s.platform !== 'windows';
   $('#desktopOS').textContent = s.platform.toUpperCase();
   $('#desktopMode').textContent = s.mode;
   $('#desktopReady').textContent = s.platform==='linux' ?
@@ -147,3 +149,88 @@ function updateAll() {
 $('#globalRefresh').addEventListener('click', updateAll);
 document.querySelectorAll('[data-refresh]').forEach(button => button.addEventListener('click',updateAll));
 
+
+async function launchGuest(button, tool, online, persist = false, gateway = '') {
+  button.disabled = true;
+  try {
+    const result = await request('/api/sandbox/launch', 'POST', {tool, online, persist, gateway});
+    notice(result.message);
+  } catch (error) { notice(error.message, true); }
+  finally { button.disabled = false; }
+}
+$('#aiLaunch').addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  launchGuest(form.querySelector('button'), form.elements.tool.value, form.elements.online.checked, form.elements.persist.checked, form.elements.gateway.value.trim());
+});
+$('#shieldLaunch').addEventListener('click', event => launchGuest(event.currentTarget, 'shield', false));
+
+$('#openSubscription').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const form = button.form;
+  if (!form.reportValidity()) return;
+  button.disabled = true;
+  try {
+    const result = await request('/api/subscription-import', 'POST', {
+      link: form.elements.link.value, consent: form.elements.consent.checked
+    });
+    $('#subscriptionResult').textContent = result.message;
+    form.elements.link.value = '';
+  } catch (error) { $('#subscriptionResult').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+
+let previousAiNode = '';
+async function selectAiNode(form) {
+  const values = fields(form);
+  const result = await request('/api/desktop-space', 'POST', {action:'nodes',link:values.link.trim(),consent:values.consent==='on'});
+  const select = form.elements.node;
+  select.replaceChildren(new Option('Выберите сервер', ''));
+  for (const node of result.nodes) select.add(new Option(node.label,node.id));
+  previousAiNode = result.saved;
+  select.value = previousAiNode;
+  $('#aiNodeLabel').hidden = false;
+  select.focus();
+}
+$('#listAiNodes').addEventListener('click',async event => {
+  try { await selectAiNode(event.currentTarget.form); }
+  catch(error) { $('#desktopProgress').textContent = error.message; }
+});
+$('#persistentForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const values = fields(form);
+  setBusy(form, true);
+  $('#desktopProgress').textContent = 'Подготовка диска и защищённого подключения…';
+  try {
+    if (!$('#aiNodeLabel').hidden && !values.node) throw new Error('Выберите сервер для AI.');
+    if (values.node && previousAiNode && values.node !== previousAiNode &&
+        !confirm('Сменить закреплённый сервер AI? Внешний IP может измениться.')) return;
+    const result = await request('/api/desktop-space', 'POST', {
+      action: 'open', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: values.consent === 'on'
+    });
+    $('#desktopProgress').textContent = result.message;
+    form.elements.link.value = '';
+    form.elements.node.replaceChildren();
+    $('#aiNodeLabel').hidden = true;
+  } catch (error) {
+    $('#desktopProgress').textContent = error.message;
+    if (error.message.startsWith('Выберите сервер вручную')) {
+      try { await selectAiNode(form); } catch (e) { $('#desktopProgress').textContent = e.message; }
+    }
+  }
+  finally { setBusy(form, false); }
+});
+$('#stopGateway').addEventListener('click', async () => {
+  try { $('#desktopProgress').textContent = (await request('/api/desktop-space','POST',{action:'stop'})).message; }
+  catch (error) { $('#desktopProgress').textContent = error.message; }
+});
+
+$('#workspaceSubscription').addEventListener('click', event => {
+  const source = event.currentTarget.form.elements.link;
+  if (!source.reportValidity()) return;
+  $('#persistentForm').elements.link.value = source.value.trim();
+  source.value = '';
+  navigate('ai');
+  $('#persistentForm').elements.consent.focus();
+});

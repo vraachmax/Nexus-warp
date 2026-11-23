@@ -118,6 +118,9 @@ func (s *Service) Pair(name, host string, port int) (string, error) {
 	return server, nil
 }
 func (s *Service) run(cmd string, args ...string) (string, error) {
+	if runtime.GOOS == "windows" && (cmd == "wg" || cmd == "wireguard") {
+		cmd = filepath.Join(os.Getenv("ProgramFiles"), "WireGuard", cmd+".exe")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return s.Runner.Run(ctx, cmd, args...)
@@ -125,7 +128,7 @@ func (s *Service) run(cmd string, args ...string) (string, error) {
 func (s *Service) Connect(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return errors.New("автоматическое подключение пока поддерживает только Linux; для других ОС импортируйте профиль в официальное приложение WireGuard")
 	}
 	path, err := s.path(name)
@@ -135,13 +138,17 @@ func (s *Service) Connect(name string) error {
 	if _, err := os.Stat(path); err != nil {
 		return err
 	}
+	if runtime.GOOS == "windows" {
+		_, err = s.run("wireguard", "/installtunnelservice", path)
+		return err
+	}
 	_, err = s.run("wg-quick", "up", path)
 	return err
 }
 func (s *Service) Disconnect(name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if runtime.GOOS != "linux" {
+	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
 		return errors.New("автоматическое отключение пока поддерживает только Linux")
 	}
 	path, err := s.path(name)
@@ -149,6 +156,10 @@ func (s *Service) Disconnect(name string) error {
 		return err
 	}
 	if _, err := os.Stat(path); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		_, err = s.run("wireguard", "/uninstalltunnelservice", name)
 		return err
 	}
 	_, err = s.run("wg-quick", "down", path)
@@ -177,6 +188,9 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	status := Status{Platform: runtime.GOOS, Backend: "wg-quick (Linux)", Root: os.Geteuid() == 0, Profiles: []Profile{}}
+	if runtime.GOOS == "windows" {
+		status.Backend = "WireGuard for Windows"
+	}
 	entries, err := os.ReadDir(filepath.Join(s.Root, "profiles"))
 	if err != nil {
 		status.Diagnostic = err.Error()

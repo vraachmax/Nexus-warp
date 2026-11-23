@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	webview "github.com/jchv/go-webview2"
+	"golang.org/x/sys/windows"
 )
 
 func init() { runtime.LockOSThread() }
@@ -32,4 +33,34 @@ func showStartupError(message string) {
 	text, _ := syscall.UTF16PtrFromString(message)
 	title, _ := syscall.UTF16PtrFromString("NEXUS")
 	syscall.NewLazyDLL("user32.dll").NewProc("MessageBoxW").Call(0, uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(title)), 0x10)
+}
+
+func openSubscription(uri string) error {
+	target, err := syscall.UTF16PtrFromString(uri)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, nil, target, nil, nil, 1)
+}
+
+func bindGateway(pid int) (func(), error) {
+	job, err := windows.CreateJobObject(nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(e error) (func(), error) { windows.CloseHandle(job); return nil, e }
+	info := windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION{}
+	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, err = windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
+		return fail(err)
+	}
+	child, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return fail(err)
+	}
+	defer windows.CloseHandle(child)
+	if err = windows.AssignProcessToJobObject(job, child); err != nil {
+		return fail(err)
+	}
+	return func() { windows.CloseHandle(job) }, nil
 }

@@ -33,9 +33,17 @@ func PublicAddress(ip netip.Addr) bool {
 // FetchPreview intentionally retains neither the URL nor credentials. It returns
 // protocol counts only, not a claim that any endpoint is valid or connected.
 func FetchPreview(ctx context.Context, link string) (map[string]int, error) {
+	body, err := fetchSubscription(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	return PreviewSubscription(body)
+}
+
+func fetchSubscription(ctx context.Context, link string) (string, error) {
 	d, err := InspectLink(link)
 	if err != nil || d.Kind != "subscription" {
-		return nil, ErrSubscription
+		return "", ErrSubscription
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -64,25 +72,25 @@ func FetchPreview(ctx context.Context, link string) (map[string]int, error) {
 	client := &http.Client{Transport: transport, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return ErrSubscription }}
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSpace(link), nil)
 	if err != nil {
-		return nil, ErrSubscription
+		return "", ErrSubscription
 	}
 	req.Header.Set("User-Agent", "NEXUS-Subscription-Preview/0.6")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, ErrSubscription
+		return "", ErrSubscription
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, ErrSubscription
+		return "", ErrSubscription
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscription+1))
 	if err != nil || len(body) > maxSubscription {
-		return nil, ErrSubscription
+		return "", ErrSubscription
 	}
-	return PreviewSubscription(string(body))
+	return string(body), nil
 }
 
-func PreviewSubscription(body string) (map[string]int, error) {
+func subscriptionLines(body string) ([]string, error) {
 	if len(body) > maxSubscription {
 		return nil, ErrSubscription
 	}
@@ -101,7 +109,7 @@ func PreviewSubscription(body string) (map[string]int, error) {
 		}
 		body = string(decoded)
 	}
-	counts := map[string]int{}
+	var lines []string
 	total := 0
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
@@ -116,10 +124,30 @@ func PreviewSubscription(body string) (map[string]int, error) {
 		if total > 1000 {
 			return nil, ErrSubscription
 		}
-		counts[d.Protocol]++
+		lines = append(lines, line)
 	}
 	if total == 0 {
 		return nil, ErrSubscription
 	}
+	return lines, nil
+}
+
+func PreviewSubscription(body string) (map[string]int, error) {
+	lines, err := subscriptionLines(body)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[string]int{}
+	for _, line := range lines {
+		d, _ := InspectLink(line)
+		counts[d.Protocol]++
+	}
 	return counts, nil
+}
+func SubscriptionNodes(ctx context.Context, link string) ([]string, error) {
+	body, err := fetchSubscription(ctx, link)
+	if err != nil {
+		return nil, err
+	}
+	return subscriptionLines(body)
 }

@@ -67,7 +67,10 @@ func main() {
 	}
 	static := http.FileServer(http.FS(files))
 	mux.HandleFunc("/api/bootstrap", a.bootstrap)
+	mux.HandleFunc("/api/subscription-import", a.protected(a.importSubscription))
 	mux.HandleFunc("/api/subscription-preview", a.protected(a.subscriptionPreview))
+	mux.HandleFunc("/api/desktop-space", a.protected(a.desktopSpace))
+	mux.HandleFunc("/api/sandbox/launch", a.protected(a.launchSandbox))
 	mux.HandleFunc("/api/status", a.protected(a.status))
 	mux.HandleFunc("/api/desktop-shield", a.protected(a.desktopShield))
 	mux.HandleFunc("/api/desktop-shield/windows-template", a.protected(a.windowsTemplate))
@@ -77,7 +80,7 @@ func main() {
 	mux.HandleFunc("/api/connect", a.protected(a.connect))
 	mux.HandleFunc("/api/disconnect", a.protected(a.disconnect))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/style.css" && r.URL.Path != "/app.js" {
+		if r.URL.Path != "/" && r.URL.Path != "/style.css" && r.URL.Path != "/app.js" && r.URL.Path != "/alpine.jpg" {
 			http.NotFound(w, r)
 			return
 		}
