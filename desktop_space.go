@@ -39,6 +39,12 @@ var gatewayNotice string
 
 // Parse only transports we implement. Unsupported nodes never become direct routes.
 func desktopNode(line string) (map[string]any, error) {
+	if strings.HasPrefix(line, "socks://") || strings.HasPrefix(line, "socks5://") {
+		return socksNode(line)
+	}
+	if strings.HasPrefix(line, "hy2://") || strings.HasPrefix(line, "hysteria2://") {
+		return hysteriaNode(line)
+	}
 	if strings.HasPrefix(line, "vmess://") {
 		return vmessNode(line)
 	}
@@ -59,7 +65,7 @@ func desktopNode(line string) (map[string]any, error) {
 	if transport == "" {
 		transport = "tcp"
 	}
-	if transport != "tcp" && transport != "ws" {
+	if transport != "tcp" && transport != "ws" && transport != "grpc" {
 		return nil, unavailable
 	}
 	security := q.Get("security")
@@ -92,6 +98,15 @@ func desktopNode(line string) (map[string]any, error) {
 		if q.Get("fp") == "" {
 			n["client-fingerprint"] = "chrome"
 		}
+	}
+	if transport == "grpc" {
+		if q.Get("serviceName") == "" || (q.Get("mode") != "" && q.Get("mode") != "gun") {
+			return nil, unavailable
+		}
+		n["grpc-opts"] = map[string]string{"grpc-service-name": q.Get("serviceName")}
+	}
+	if alpn := q.Get("alpn"); alpn != "" {
+		n["alpn"] = strings.Split(alpn, ",")
 	}
 	if transport == "ws" {
 		n["ws-opts"] = map[string]any{"path": q.Get("path"), "headers": map[string]string{"Host": q.Get("host")}}
@@ -391,6 +406,16 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		body.Link = string(plain)
 		clear(plain)
 	}
+	normalized, errNormalize := vpnhub.NormalizeImport(body.Link)
+	if errNormalize != nil {
+		fail(w, 400, errNormalize)
+		return
+	}
+	body.Link = normalized
+	if vpnhub.IsHappEncrypted(body.Link) {
+		fail(w, 400, vpnhub.ErrEncryptedHapp)
+		return
+	}
 	lines := []string{body.Link}
 	if strings.HasPrefix(body.Link, "https://") {
 		var e error
@@ -494,7 +519,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, pinErr)
 		return
 	}
-	if err = launchDesktop(ctx, vmRoot, body.Image, node, body.LockExit || pinErr == nil); err != nil {
+	if err = launchDesktop(ctx, vmRoot, body.Image, node, body.LockExit || pinErr == nil || (node["type"] == "socks5" && node["server"] == "127.0.0.1")); err != nil {
 		fail(w, 400, err)
 		return
 	}

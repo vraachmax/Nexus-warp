@@ -56,3 +56,19 @@ func TestVMessAndShadowsocksLinks(t *testing.T) {
 		t.Fatal("silently ignored plugin")
 	}
 }
+
+func TestHappDesktopNodeFormats(t *testing.T) {
+	for _, line := range []string{"socks://user:pass@example.org:1080", "socks://dXNlcjpwYXNz@example.org:1080", "socks://" + base64.StdEncoding.EncodeToString([]byte("user:pass@example.org:1080"))} {
+		n, e := desktopNode(line)
+		if e != nil || n["username"] != "user" || n["password"] != "pass" || n["port"] != 1080 {
+			t.Fatal("SOCKS5 import failed")
+		}
+	}
+	n, e := desktopNode("hy2://user:pass@example.org/?sni=tls.example.org&obfs=salamander&obfs-password=test")
+	if e != nil || n["password"] != "user:pass" || n["port"] != 443 || n["obfs"] != "salamander" {
+		t.Fatal("Hysteria2 import")
+	}
+	if _, e := desktopNode("hy2://pass@example.org?insecure=1"); e == nil {
+		t.Fatal("unexpected insecure import")
+	}
+}
