@@ -33,7 +33,21 @@ func PublicAddress(ip netip.Addr) bool {
 // FetchPreview intentionally retains neither the URL nor credentials. It returns
 // protocol counts only, not a claim that any endpoint is valid or connected.
 func FetchPreview(ctx context.Context, link string) (map[string]int, error) {
-	body, err := fetchSubscription(ctx, link)
+	normalized, e := NormalizeImport(link)
+	if e != nil {
+		return nil, e
+	}
+	if IsHappEncrypted(normalized) {
+		return nil, ErrEncryptedHapp
+	}
+	desc, e := InspectLink(normalized)
+	if e != nil {
+		return nil, e
+	}
+	if desc.Kind == "single-node" {
+		return map[string]int{desc.Protocol: 1}, nil
+	}
+	body, err := fetchSubscription(ctx, normalized)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +127,7 @@ func subscriptionLines(body string) ([]string, error) {
 	total := 0
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		d, err := InspectLink(line)

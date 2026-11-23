@@ -13,7 +13,7 @@ import (
 
 var (
 	ErrInvalidLink       = errors.New("invalid or unsupported VPN link")
-	ErrEncryptedHapp     = errors.New("encrypted Happ subscription unsupported")
+	ErrEncryptedHapp     = errors.New("Зашифрованную подписку откройте в Happ, затем подключите AI-пространство через его локальный SOCKS5")
 	ErrNoEligible        = errors.New("no fully verified VPN node is eligible; keep VM network blocked")
 	ErrPinnedUnavailable = errors.New("pinned VPN node unavailable or unverified; keep VM network blocked")
 )
@@ -33,7 +33,7 @@ func InspectLink(input string) (ImportDescriptor, error) {
 		return ImportDescriptor{}, ErrInvalidLink
 	}
 	lower := strings.ToLower(s)
-	if strings.HasPrefix(lower, "happ://crypto") {
+	if IsHappEncrypted(s) || strings.HasPrefix(lower, "happ://crypto") {
 		return ImportDescriptor{}, ErrEncryptedHapp
 	}
 	if strings.HasPrefix(lower, "https://") {
@@ -72,7 +72,7 @@ func InspectLink(input string) (ImportDescriptor, error) {
 		return ImportDescriptor{}, ErrInvalidLink
 	}
 	switch strings.ToLower(scheme) {
-	case "vless", "vmess", "trojan", "ss", "socks", "hysteria2", "hy2":
+	case "vless", "vmess", "trojan", "ss", "socks", "socks5", "hysteria2", "hy2":
 		return ImportDescriptor{Kind: "single-node", Protocol: strings.ToLower(scheme), Verified: false}, nil
 	}
 	return ImportDescriptor{}, ErrInvalidLink

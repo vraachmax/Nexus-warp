@@ -88,3 +88,89 @@ func shadowsocksNode(line string) (map[string]any, error) {
 	}
 	return map[string]any{"name": "Nexus tunnel", "type": "ss", "server": host, "port": port, "cipher": cipher, "password": password}, nil
 }
+
+func socksNode(line string) (map[string]any, error) {
+	bad := errors.New("Проверьте адрес и порт SOCKS5")
+	_, rest, _ := strings.Cut(line, "://")
+	rest = strings.SplitN(rest, "#", 2)[0]
+	if !strings.Contains(rest, ":") && !strings.Contains(rest, "@") {
+		raw, e := decodeNodeBase64(rest)
+		if e != nil {
+			return nil, bad
+		}
+		rest = string(raw)
+	}
+	u, e := url.Parse("socks5://" + rest)
+	if e != nil || u.Hostname() == "" || u.RawQuery != "" || u.Path != "" {
+		return nil, bad
+	}
+	port, e := strconv.Atoi(u.Port())
+	if e != nil || port < 1 || port > 65535 {
+		return nil, bad
+	}
+	n := map[string]any{"name": "Nexus tunnel", "type": "socks5", "server": u.Hostname(), "port": port}
+	if u.User != nil {
+		name := u.User.Username()
+		pass, ok := u.User.Password()
+		if !ok {
+			raw, e := decodeNodeBase64(name)
+			if e != nil {
+				return nil, bad
+			}
+			name, pass, ok = strings.Cut(string(raw), ":")
+		}
+		if !ok || name == "" {
+			return nil, bad
+		}
+		n["username"] = name
+		n["password"] = pass
+	}
+	return n, nil
+}
+func hysteriaNode(line string) (map[string]any, error) {
+	bad := errors.New("Неподдерживаемые параметры Hysteria2")
+	u, e := url.Parse(line)
+	if e != nil || u.Hostname() == "" {
+		return nil, bad
+	}
+	port := 443
+	if u.Port() != "" {
+		port, e = strconv.Atoi(u.Port())
+		if e != nil || port < 1 || port > 65535 {
+			return nil, bad
+		}
+	}
+	q := u.Query()
+	for k := range q {
+		switch k {
+		case "auth", "sni", "obfs", "obfs-password", "insecure":
+		default:
+			return nil, bad
+		}
+	}
+	if q.Get("insecure") != "" && q.Get("insecure") != "0" && q.Get("insecure") != "false" {
+		return nil, bad
+	}
+	auth := q.Get("auth")
+	if u.User != nil {
+		auth = u.User.Username()
+		if pass, ok := u.User.Password(); ok {
+			auth += ":" + pass
+		}
+	}
+	if auth == "" {
+		return nil, bad
+	}
+	n := map[string]any{"name": "Nexus tunnel", "type": "hysteria2", "server": u.Hostname(), "port": port, "password": auth, "skip-cert-verify": false}
+	if s := q.Get("sni"); s != "" {
+		n["sni"] = s
+	}
+	if obfs := q.Get("obfs"); obfs != "" {
+		if obfs != "salamander" || q.Get("obfs-password") == "" {
+			return nil, bad
+		}
+		n["obfs"] = obfs
+		n["obfs-password"] = q.Get("obfs-password")
+	}
+	return n, nil
+}

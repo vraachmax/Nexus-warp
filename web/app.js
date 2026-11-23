@@ -109,10 +109,14 @@ $('#subscriptionForm').addEventListener('submit', async e => {
  $('#subscriptionResult').textContent='Проверяем…';
  try {
   const data=fields(form);
+  if (/^happ:\/\/(?:crypto|crypt[2-5])\//i.test(data.link.trim())) {
+    $('#subscriptionResult').textContent = 'Зашифрованная ссылка Happ. Нажмите «Открыть в Happ», чтобы импортировать её.';
+    return;
+  }
   const result=await request('/api/subscription-preview','POST',{link:data.link,consent:data.consent==='on'});
   $('#subscriptionResult').textContent=Object.entries(result.protocols).map(([p,n])=>`${p}: ${n}`).join(' · ')+' — форматы распознаны; узлы не проверены, VPN не подключён.';
  } catch(error) { $('#subscriptionResult').textContent=error.message; }
- finally { form.elements.link.value=''; setBusy(form,false); }
+ finally { if (!/^happ:\/\/(?:crypto|crypt[2-5])\//i.test(form.elements.link.value.trim())) form.elements.link.value=''; setBusy(form,false); }
 });
 
 // All screens share one localhost dashboard and the same capability truth.
@@ -203,6 +207,11 @@ $('#persistentForm').addEventListener('submit', async event => {
   setBusy(form, true);
   $('#desktopProgress').textContent = 'Подготовка диска и защищённого подключения…';
   try {
+    if (/^happ:\/\/(?:crypto|crypt[2-5])\//i.test(values.link.trim())) {
+      $('#happOptions').open = true;
+      $('#desktopProgress').textContent = 'Нажмите «Передать ссылку в Happ», выберите сервер и подключите его локальный порт.';
+      return;
+    }
     if (!$('#aiNodeLabel').hidden && !values.node) throw new Error('Выберите сервер для AI.');
     if (values.node && previousAiNode && values.node !== previousAiNode &&
         !confirm('Сменить закреплённый сервер AI? Внешний IP может измениться.')) return;
@@ -311,4 +320,36 @@ $('#enterWorkspace').addEventListener('click', async () => {
     $('#desktopProgress').textContent = result.message;
   } catch(error) { $('#desktopProgress').textContent = error.message; }
   finally { setBusy(form,false); }
+});
+
+async function handoffHapp(form,report) {
+  const result = await request('/api/subscription-import','POST',{
+    client:'happ',link:form.elements.link.value.trim(),consent:form.elements.consent.checked
+  });
+  if (form.id === 'subscriptionForm') {
+    $('#persistentForm').elements.link.value = form.elements.link.value.trim();
+    form.elements.link.value = '';
+    navigate('ai');
+  }
+  $('#happOptions').open = true;
+  $('#desktopProgress').textContent = result.message;
+  $(report).textContent = result.message;
+}
+for (const [button,report] of [['#aiHapp','#desktopProgress'],['#vpnHapp','#subscriptionResult']]) {
+  $(button).addEventListener('click',async event => {
+    try { await handoffHapp(event.currentTarget.form,report); }
+    catch(error) { $(report).textContent = error.message; }
+  });
+}
+$('#useHappPort').addEventListener('click',event => {
+  const form = event.currentTarget.form;
+  const port = Number(form.elements.happPort.value);
+  if (!Number.isInteger(port) || port<1 || port>65535) {
+    $('#desktopProgress').textContent = 'Введите порт SOCKS5 из настроек Happ.'; return;
+  }
+  form.elements.link.value = 'socks5://127.0.0.1:' + port + '#Happ';
+  form.elements.lockexit.checked = true;
+  form.elements.node.replaceChildren();
+  $('#aiNodeLabel').hidden = true;
+  $('#desktopProgress').textContent = 'Подтвердите подключение, затем нажмите «Выбрать сервер для AI».';
 });
