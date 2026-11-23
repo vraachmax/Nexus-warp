@@ -26,12 +26,25 @@ import (
 //go:embed desktop/space.ps1
 var desktopBootstrap string
 
+//go:embed desktop/backup.ps1
+var desktopBackup string
+
+//go:embed desktop/preflight.ps1
+var preflightScript string
+
 var desktopLock sync.Mutex
 var gatewayProcess *exec.Cmd
 var gatewayDone chan struct{}
+var gatewayNotice string
 
 // Parse only transports we implement. Unsupported nodes never become direct routes.
 func desktopNode(line string) (map[string]any, error) {
+	if strings.HasPrefix(line, "vmess://") {
+		return vmessNode(line)
+	}
+	if strings.HasPrefix(line, "ss://") {
+		return shadowsocksNode(line)
+	}
 	unavailable := errors.New("В подписке требуется VLESS или Trojan с TLS/Reality, TCP или WebSocket")
 	u, e := url.Parse(line)
 	if e != nil || u.User == nil || u.User.Username() == "" || u.Hostname() == "" || (u.Scheme != "vless" && u.Scheme != "trojan") {
@@ -85,11 +98,11 @@ func desktopNode(line string) (map[string]any, error) {
 	}
 	return n, nil
 }
-func gatewayConfig(n map[string]any) []byte {
-	data, _ := json.Marshal(map[string]any{"port": 7898, "allow-lan": true, "bind-address": "192.168.231.1", "lan-allowed-ips": []string{"192.168.231.2/32"}, "mode": "rule", "log-level": "silent", "ipv6": false, "proxies": []any{n}, "rules": []string{"MATCH,Nexus tunnel"}})
+func gatewayConfig(n map[string]any, port int) []byte {
+	data, _ := json.Marshal(map[string]any{"port": port, "allow-lan": false, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "silent", "ipv6": false, "proxies": []any{n}, "rules": []string{"MATCH,Nexus tunnel"}})
 	return data
 }
-func launchDesktop(ctx context.Context, root, image string, node map[string]any) error {
+func launchDesktop(ctx context.Context, root, image string, node map[string]any, lockExit bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -123,8 +136,15 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any)
 			os.RemoveAll(temp)
 		}
 	}()
+	// Hold an ephemeral port until the verified core is ready to start.
+	portLease, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	defer portLease.Close()
+	upstream := portLease.Addr().String()
 	config := filepath.Join(temp, "config.yaml")
-	if err = os.WriteFile(config, gatewayConfig(node), 0600); err != nil {
+	if err = os.WriteFile(config, gatewayConfig(node, portLease.Addr().(*net.TCPAddr).Port), 0600); err != nil {
 		return err
 	}
 	check := exec.CommandContext(ctx, core, "-t", "-d", temp, "-f", config)
@@ -151,7 +171,13 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any)
 	if err != nil {
 		return errors.New("Адрес шлюза занят или недоступен")
 	}
-	listener.Close()
+	listenerOwned := true
+	defer func() {
+		if listenerOwned {
+			listener.Close()
+		}
+	}()
+	portLease.Close()
 	cmd := exec.Command(core, "-d", temp, "-f", config)
 	if err = cmd.Start(); err != nil {
 		return err
@@ -168,6 +194,7 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any)
 	owned = false
 	go func() {
 		_ = cmd.Wait()
+		listener.Close()
 		release()
 		os.RemoveAll(temp)
 		close(done)
@@ -178,9 +205,45 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any)
 		desktopLock.Unlock()
 	}()
 	for i := 0; i < 50; i++ {
-		conn, e := net.DialTimeout("tcp4", addr, 100*time.Millisecond)
+		conn, e := net.DialTimeout("tcp4", upstream, 100*time.Millisecond)
 		if e == nil {
 			conn.Close()
+			pin := filepath.Join(root, "exit-ip")
+			if lockExit {
+				ip, e := observeExit(ctx, upstream)
+				if e == nil {
+					e = verifyExit(pin, ip)
+				}
+				if e != nil {
+					_ = cmd.Process.Kill()
+					return e
+				}
+				go func() {
+					ticker := time.NewTicker(30 * time.Second)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-done:
+							return
+						case <-ticker.C:
+							value, e := observeExit(context.Background(), upstream)
+							if e == nil && value == ip {
+								continue
+							}
+							_ = cmd.Process.Kill()
+							desktopLock.Lock()
+							if gatewayProcess == cmd || gatewayProcess == nil {
+								gatewayNotice = "Контроль внешнего IP остановил шлюз. Проверьте доступность закреплённого узла."
+							}
+							desktopLock.Unlock()
+							return
+						}
+					}
+				}()
+			}
+			gatewayNotice = ""
+			listenerOwned = false
+			go serveGuest(listener, upstream)
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -193,8 +256,8 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Link, Image, Action, NodeID, PreviousID string
-		Consent                                 bool
+		Link, Image, Action, NodeID, PreviousID, Backup string
+		LockExit, Consent, Remember                     bool
 	}
 	if e := decode(w, r, &body); e != nil {
 		fail(w, 400, e)
@@ -204,11 +267,96 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("Постоянное пространство требует Windows с Hyper-V"))
 		return
 	}
+	if body.Action == "preflight" || body.Action == "pick-image" {
+		script := preflightScript
+		if body.Action == "pick-image" {
+			script = `[Console]::OutputEncoding=New-Object Text.UTF8Encoding($false);Add-Type -AssemblyName System.Windows.Forms;$f=New-Object Windows.Forms.OpenFileDialog;$f.Filter="Windows ISO or VHDX|*.iso;*.vhdx";if($f.ShowDialog() -eq 'OK'){[Console]::Write($f.FileName)}`
+		}
+		shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		if body.Action == "pick-image" {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute))
+		}
+		output, err := exec.CommandContext(r.Context(), shell, "-STA", "-NoProfile", "-Command", script).Output()
+		if err != nil {
+			fail(w, 500, errors.New("Не удалось получить сведения Windows"))
+			return
+		}
+		if body.Action == "pick-image" {
+			send(w, 200, map[string]string{"path": strings.TrimSpace(string(output))})
+			return
+		}
+		var result map[string]any
+		if json.Unmarshal(output, &result) != nil {
+			fail(w, 500, errors.New("Не удалось прочитать результат проверки"))
+			return
+		}
+		send(w, 200, result)
+		return
+	}
 	if !desktopLock.TryLock() {
 		fail(w, 409, errors.New("Операция уже выполняется"))
 		return
 	}
 	defer desktopLock.Unlock()
+	vmRoot := filepath.Join(a.service.Root, "desktop-vm")
+	exitPin := filepath.Join(vmRoot, "exit-ip")
+	if body.Action == "state" {
+		_, e := os.Stat(filepath.Join(a.service.Root, "subscription.dpapi"))
+		pin, _ := os.ReadFile(exitPin)
+		send(w, 200, map[string]any{"connected": gatewayProcess != nil, "saved": e == nil, "ip": string(pin), "notice": gatewayNotice})
+		return
+	}
+	if body.Action == "reset-exit" {
+		if !body.Consent || gatewayProcess != nil {
+			fail(w, 400, errors.New("Остановите шлюз и подтвердите сброс"))
+			return
+		}
+		e := os.Remove(exitPin)
+		if e != nil && !os.IsNotExist(e) {
+			fail(w, 500, e)
+			return
+		}
+		send(w, 200, map[string]string{"message": "Закрепление внешнего IP сброшено"})
+		return
+	}
+	if body.Action == "backups" {
+		paths, err := filepath.Glob(filepath.Join(vmRoot, "Backups", "*.vhdx"))
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		names := []string{}
+		for i := len(paths) - 1; i >= 0; i-- {
+			names = append(names, filepath.Base(paths[i]))
+		}
+		send(w, 200, map[string]any{"names": names})
+		return
+	}
+	if body.Action == "backup" || body.Action == "restore" {
+		if body.Action == "restore" && !body.Consent {
+			fail(w, 400, errors.New("Подтвердите восстановление"))
+			return
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Hour))
+		cmd := exec.CommandContext(r.Context(), filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", desktopBackup)
+		cmd.Env = append(os.Environ(), "NEXUS_VM_ROOT="+vmRoot, "NEXUS_DISK_ACTION="+body.Action, "NEXUS_BACKUP_NAME="+body.Backup)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			fail(w, 400, fmt.Errorf("Hyper-V: %s", output))
+			return
+		}
+		send(w, 200, map[string]string{"message": "Операция с копией завершена."})
+		return
+	}
+	secretPath := filepath.Join(a.service.Root, "subscription.dpapi")
+	if body.Action == "forget" {
+		err := os.Remove(secretPath)
+		if err != nil && !os.IsNotExist(err) {
+			fail(w, 500, err)
+			return
+		}
+		send(w, 200, map[string]string{"message": "Сохранённая ссылка удалена"})
+		return
+	}
 	if body.Action == "stop" {
 		if gatewayProcess != nil {
 			if e := gatewayProcess.Process.Kill(); e != nil {
@@ -226,6 +374,21 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	if (body.Action != "open" && body.Action != "nodes") || !body.Consent {
 		fail(w, 400, errors.New("Подтвердите подключение к провайдеру"))
 		return
+	}
+	provided := body.Link != ""
+	if !provided {
+		blob, e := os.ReadFile(secretPath)
+		if e != nil {
+			fail(w, 400, errors.New("Введите VPN-ссылку для этого пространства"))
+			return
+		}
+		plain, e := protectLink(blob, true)
+		if e != nil {
+			fail(w, 400, errors.New("Windows не смогла открыть сохранённую подписку. Введите ссылку повторно"))
+			return
+		}
+		body.Link = string(plain)
+		clear(plain)
 	}
 	lines := []string{body.Link}
 	if strings.HasPrefix(body.Link, "https://") {
@@ -256,8 +419,8 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		}
 		nodes[id] = n
 		u, _ := url.Parse(line)
-		label := u.Host
-		if u.Fragment != "" {
+		label := fmt.Sprintf("%s:%d", n["server"], n["port"])
+		if u != nil && u.Fragment != "" {
 			label = u.Fragment + " · " + label
 		}
 		choices = append(choices, map[string]string{"id": id, "label": label})
@@ -307,12 +470,49 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if provided && body.Remember {
+		blob, e := protectLink([]byte(body.Link), false)
+		if e == nil {
+			e = writeSubscription(secretPath, blob)
+		}
+		if e != nil {
+			fail(w, 500, errors.New("Не удалось сохранить VPN-ссылку в профиле Windows"))
+			return
+		}
+	} else if provided {
+		if e := os.Remove(secretPath); e != nil && !os.IsNotExist(e) {
+			fail(w, 500, e)
+			return
+		}
+	}
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(45 * time.Minute))
 	ctx, cancel := context.WithTimeout(r.Context(), 45*time.Minute)
 	defer cancel()
-	if err = launchDesktop(ctx, filepath.Join(a.service.Root, "desktop-vm"), body.Image, node); err != nil {
+	_, pinErr := os.Stat(exitPin)
+	if pinErr != nil && !os.IsNotExist(pinErr) {
+		fail(w, 500, pinErr)
+		return
+	}
+	if err = launchDesktop(ctx, vmRoot, body.Image, node, body.LockExit || pinErr == nil); err != nil {
 		fail(w, 400, err)
 		return
 	}
 	send(w, 200, map[string]string{"message": "Окно Hyper-V открыто, локальный шлюз принимает соединения. Доступ к сервисам проверяется внутри гостя."})
+}
+
+func writeSubscription(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".subscription-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), path)
 }

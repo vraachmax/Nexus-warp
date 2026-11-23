@@ -1,0 +1,49 @@
+name: Desktop workspace
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test Windows credential storage and controller
+        run: go test -v .
+      - name: Validate guest scripts, Windows preflight and account scope
+        shell: powershell
+        run: |
+          Get-ChildItem desktop/*.ps1 | ForEach-Object {
+            $parseErrors = $null
+            $tokens = $null
+            [void][Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$parseErrors)
+            if ($parseErrors) { throw ($parseErrors | Out-String) }
+          }
+          [xml]$answer = Get-Content desktop/Autounattend.xml -Raw
+          if (!$answer.unattend.settings) { throw 'Missing setup pass' }
+          $state = (& .\desktop\preflight.ps1) | ConvertFrom-Json
+          if (!$state.edition) { throw 'Missing host information' }
+          Write-Host "Windows edition: $($state.edition); Hyper-V service available: $($state.hyperv)"
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build verified guest ISO, portable ZIP and installer
+        run: |
+          python -m pip install pycdlib==1.15.0
+          sudo apt-get update -qq
+          sudo apt-get install -y nsis
+          bash scripts/build-desktop-installer.sh
