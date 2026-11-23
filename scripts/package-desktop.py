@@ -31,7 +31,7 @@ def write_iso(stage, package):
     files = {}
     for name in ("Setup.cmd", "Setup.ps1", "Desktop.ps1", "Node.ps1", "Check.ps1",
                  "Browser.ps1", "Zones.json", "Autounattend.xml"):
-        text = (ROOT / "desktop" / name).read_text(encoding="utf-8").replace("\n", "\r\n")
+        text = (ROOT / "desktop" / name).read_text(encoding="utf-8-sig").replace("\n", "\r\n")
         files["/" + name] = text.encode("utf-8-sig" if name.endswith(".ps1") else "utf-8")
     with ZipFile(package) as z:
         for name in ("lib/net462/Microsoft.Web.WebView2.Core.dll",

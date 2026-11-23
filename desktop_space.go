@@ -303,7 +303,8 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	if body.Action == "state" {
 		_, e := os.Stat(filepath.Join(a.service.Root, "subscription.dpapi"))
 		pin, _ := os.ReadFile(exitPin)
-		send(w, 200, map[string]any{"connected": gatewayProcess != nil, "saved": e == nil, "ip": string(pin), "notice": gatewayNotice})
+		_, diskErr := os.Stat(filepath.Join(vmRoot, "Desktop.vhdx"))
+		send(w, 200, map[string]any{"prepared": diskErr == nil, "connected": gatewayProcess != nil, "saved": e == nil, "ip": string(pin), "notice": gatewayNotice})
 		return
 	}
 	if body.Action == "reset-exit" {

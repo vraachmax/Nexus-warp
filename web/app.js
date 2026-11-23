@@ -294,3 +294,21 @@ $('#checkHost').addEventListener('click', async () => {
       'Свободно памяти: ' + s.freeMemoryGiB + ' ГБ', s.machine ? 'Пространство: ' + s.machine : ''].filter(Boolean).join(' · ');
   } catch(error) { $('#hostReport').textContent = error.message; }
 });
+
+$('#enterWorkspace').addEventListener('click', async () => {
+  navigate('ai');
+  if ($('#homeOS').textContent !== 'WINDOWS') return;
+  const form = $('#persistentForm');
+  try {
+    const state = await request('/api/desktop-space','POST',{action:'state'});
+    if (!state.prepared || !state.saved) {
+      form.elements.link.focus();
+      return;
+    }
+    setBusy(form,true);
+    $('#desktopProgress').textContent = 'Открываем сохранённое пространство…';
+    const result = await request('/api/desktop-space','POST',{action:'open',consent:true});
+    $('#desktopProgress').textContent = result.message;
+  } catch(error) { $('#desktopProgress').textContent = error.message; }
+  finally { setBusy(form,false); }
+});

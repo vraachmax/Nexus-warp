@@ -1,4 +1,4 @@
-Add-Type -AssemblyName PresentationFramework
+﻿Add-Type -AssemblyName PresentationFramework
 [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Nexus Desktop" Width="900" Height="620" MinWidth="590" MinHeight="430" Background="#111C24" Foreground="White" FontFamily="Segoe UI" WindowStartupLocation="CenterScreen">
   <Window.Resources><Style TargetType="Button"><Setter Property="Background" Value="#21363F"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#40616B"/><Setter Property="Padding" Value="14"/><Setter Property="Margin" Value="0,0,10,10"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="FontSize" Value="17"/>

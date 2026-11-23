@@ -21,6 +21,10 @@ foreach ($permission in 'LetAppsAccessCamera','LetAppsAccessMicrophone','LetApps
     New-ItemProperty $privacy -Name $permission -Value 2 -PropertyType DWord -Force | Out-Null
 }
 foreach ($app in @(@('Anthropic.Claude','winget'),@('9NT1R1C2HH7J','msstore'))) {
+    if (!(Get-Command winget -ErrorAction SilentlyContinue)) {
+        Write-Warning 'App Installer is missing in the guest. Install it from Microsoft Store and use Retry on Nexus Desktop.'
+        break
+    }
     winget install --exact --id $app[0] --source $app[1] --accept-package-agreements --accept-source-agreements --proxy $proxy
     if ($LASTEXITCODE -ne 0) { Write-Warning "Check installation of $($app[0]) in the Start menu. Installer returned $LASTEXITCODE." }
 }

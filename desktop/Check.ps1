@@ -1,4 +1,4 @@
-foreach ($site in 'https://chatgpt.com/','https://claude.ai/') {
+﻿foreach ($site in 'https://chatgpt.com/','https://claude.ai/') {
     try {
         $r = Invoke-WebRequest $site -Method Get -Proxy 'http://192.168.231.1:7898' -UseBasicParsing -TimeoutSec 12
         Write-Output "$site HTTP $([int]$r.StatusCode)"

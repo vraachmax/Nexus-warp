@@ -1,4 +1,6 @@
+﻿param([switch]$SelfTest)
 $ErrorActionPreference = 'Stop'
+$script:browserReady = $false
 Add-Type -AssemblyName PresentationFramework
 try {
     $lib = Join-Path $PSScriptRoot 'BrowserLib'
@@ -48,6 +50,10 @@ try {
             $message.Text = if ($navigation.IsSuccess) { 'Nexus Browser' } else { "Ошибка загрузки: $($navigation.WebErrorStatus)" }
         })
         $address.Focus()
+        if ($SelfTest) {
+            $script:browserReady = !$core.Settings.AreHostObjectsAllowed -and !$core.Settings.IsWebMessageEnabled
+            $win.Close()
+        }
     })
     $win.FindName('Back').Add_Click({if ($view.CanGoBack) {$view.GoBack()}})
     $win.FindName('Forward').Add_Click({if ($view.CanGoForward) {$view.GoForward()}})
@@ -56,5 +62,15 @@ try {
     $address.Add_KeyDown({param($s,$key) if ($key.Key -eq 'Return') {Visit-Address}})
     $win.Add_Loaded({$null = $view.EnsureCoreWebView2Async($null)})
     $win.Add_Closed({$view.Dispose()})
+    if ($SelfTest) {
+        $deadline = New-Object Windows.Threading.DispatcherTimer
+        $deadline.Interval = [timespan]::FromSeconds(45)
+        $deadline.Add_Tick({ $deadline.Stop(); $win.Close() })
+        $deadline.Start()
+    }
     $null = $win.ShowDialog()
-} catch { [Windows.MessageBox]::Show($_.Exception.Message,'Nexus Browser') }
+    if ($SelfTest) {
+        $deadline.Stop()
+        if (!$script:browserReady) { throw 'WebView2 did not initialize with expected settings.' }
+    }
+} catch { if ($SelfTest) { throw }; [Windows.MessageBox]::Show($_.Exception.Message,'Nexus Browser') }

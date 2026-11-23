@@ -1,4 +1,4 @@
-param([switch]$LibraryOnly)
+﻿param([switch]$LibraryOnly)
 function Test-AddressPrefix([Net.IPAddress]$address,[string]$prefix) {
     $parts = $prefix.Split('/')
     if ($parts.Count -ne 2) { throw 'Invalid prefix' }
