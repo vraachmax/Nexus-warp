@@ -2,10 +2,27 @@ name: NEXUS CI and preview packages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
+  ui-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: NEXUS UI source and interaction contracts
+        run: |
+          node --check web/app.js
+          node --test web/tests/*.test.mjs
+          node --test extension/tests/*.test.mjs
   wireguard-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -39,7 +56,7 @@ jobs:
         shell: powershell
         run: .\scripts\windows-network\Test-WindowsDNSObserver.ps1
   build:
-    needs: [wireguard-e2e, windows-pilot]
+    needs: [wireguard-e2e, windows-pilot, ui-smoke]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,6 +92,7 @@ jobs:
           bash scripts/tests/verify-network_test.sh
           node --test extension/tests/*.test.mjs
           node --check web/app.js
+          node --test web/tests/*.test.mjs
       - name: Build distributable files
         run: bash scripts/build-packages.sh
       # GitHub Actions artifact quota is exhausted on this account.

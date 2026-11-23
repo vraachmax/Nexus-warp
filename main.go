@@ -23,6 +23,7 @@ import (
 
 	"nexus-connect/internal/desktopshield"
 	"nexus-connect/internal/service"
+	"nexus-connect/internal/vpnhub"
 )
 
 //go:embed web/*
@@ -41,7 +42,7 @@ func main() {
 	}
 	data := flag.String("data-dir", filepath.Join(root, "nexus-connect"), "directory for private WireGuard configs")
 	listen := flag.String("listen", "127.0.0.1:8765", "local dashboard address (loopback only)")
-	openBrowser := flag.Bool("open-browser", true, "open the local dashboard in your default browser")
+	openBrowser := flag.Bool("open-browser", true, "open the application window (Windows) or browser")
 	flag.Parse()
 	host, port, err := net.SplitHostPort(*listen)
 	if err != nil || host != "127.0.0.1" {
@@ -66,6 +67,10 @@ func main() {
 	}
 	static := http.FileServer(http.FS(files))
 	mux.HandleFunc("/api/bootstrap", a.bootstrap)
+	mux.HandleFunc("/api/subscription-import", a.protected(a.importSubscription))
+	mux.HandleFunc("/api/subscription-preview", a.protected(a.subscriptionPreview))
+	mux.HandleFunc("/api/desktop-space", a.protected(a.desktopSpace))
+	mux.HandleFunc("/api/sandbox/launch", a.protected(a.launchSandbox))
 	mux.HandleFunc("/api/status", a.protected(a.status))
 	mux.HandleFunc("/api/desktop-shield", a.protected(a.desktopShield))
 	mux.HandleFunc("/api/desktop-shield/windows-template", a.protected(a.windowsTemplate))
@@ -75,7 +80,7 @@ func main() {
 	mux.HandleFunc("/api/connect", a.protected(a.connect))
 	mux.HandleFunc("/api/disconnect", a.protected(a.disconnect))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/" && r.URL.Path != "/style.css" && r.URL.Path != "/app.js" {
+		if r.URL.Path != "/" && r.URL.Path != "/style.css" && r.URL.Path != "/app.js" && r.URL.Path != "/alpine.jpg" {
 			http.NotFound(w, r)
 			return
 		}
@@ -105,14 +110,29 @@ func main() {
 	srv := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 25 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 50 * time.Second}
 	listener, err := net.Listen("tcp4", *listen)
 	if err != nil {
+		showStartupError("NEXUS уже открыт или порт 8765 занят. Закройте предыдущую версию и повторите запуск.")
 		log.Fatal("не удалось запустить локальную панель: ", err)
 	}
-	log.Printf("NEXUS Connect 0.5 preview | http://%s | configs: %s", *listen, *data)
+	log.Printf("NEXUS Connect 0.5.7 preview | http://%s | configs: %s", *listen, *data)
 	log.Print("Для включения туннеля на Linux нужны wg, wg-quick и права администратора. Не открывайте панель в интернет.")
+	if *openBrowser && runtime.GOOS == "windows" {
+		go func() {
+			if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Print(err)
+			}
+		}()
+		err := runDesktop("http://"+*listen, *data)
+		_ = srv.Close()
+		if err != nil {
+			showStartupError(err.Error())
+			log.Print(err)
+		}
+		return
+	}
 	if *openBrowser {
 		go func() {
 			if err := launchBrowser("http://" + *listen); err != nil {
-				log.Printf("браузер не открылся автоматически: %v; откройте http://%s", err, *listen)
+				log.Print(err)
 			}
 		}()
 	}
@@ -153,7 +173,7 @@ func (a *api) bootstrap(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "GET") {
 		return
 	}
-	send(w, 200, map[string]string{"token": a.token, "product": "NEXUS Connect", "version": "0.5.0-preview"})
+	send(w, 200, map[string]string{"token": a.token, "product": "NEXUS Connect", "version": "0.5.7-preview.1"})
 }
 func (a *api) protected(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -279,4 +299,28 @@ func launchBrowser(url string) error {
 		command, args = "xdg-open", []string{url}
 	}
 	return exec.Command(command, args...).Start()
+}
+
+func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
+	if !method(w, r, "POST") {
+		return
+	}
+	var body struct {
+		Link    string `json:"link"`
+		Consent bool   `json:"consent"`
+	}
+	if err := decode(w, r, &body); err != nil {
+		fail(w, 400, errors.New("неверный запрос"))
+		return
+	}
+	if !body.Consent {
+		fail(w, 400, errors.New("подтвердите запрос к провайдеру подписки"))
+		return
+	}
+	counts, err := vpnhub.FetchPreview(r.Context(), body.Link)
+	if err != nil {
+		fail(w, 400, err)
+		return
+	}
+	send(w, 200, map[string]any{"protocols": counts, "connected": false})
 }
