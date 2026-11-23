@@ -95,3 +95,5 @@ input,textarea{display:block;width:100%;min-width:0;background:#111c21;border:1p
   .app-shell { grid-template-columns:minmax(0,1fr); }
   .sidebar,.side-nav { min-width:0; }
 }
+
+.hero-copy #enterWorkspace { margin:8px 0 14px; padding:12px 24px; }

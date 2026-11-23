@@ -1,4 +1,4 @@
-Add-Type -AssemblyName PresentationFramework
+﻿Add-Type -AssemblyName PresentationFramework
 [xml]$layout = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" Title="Nexus Desktop" Width="900" Height="620" MinWidth="590" MinHeight="430" Background="#111C24" Foreground="White" FontFamily="Segoe UI" WindowStartupLocation="CenterScreen">
   <Window.Resources><Style TargetType="Button"><Setter Property="Background" Value="#21363F"/><Setter Property="Foreground" Value="White"/><Setter Property="BorderBrush" Value="#40616B"/><Setter Property="Padding" Value="14"/><Setter Property="Margin" Value="0,0,10,10"/><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="FontSize" Value="17"/>
@@ -15,7 +15,7 @@ Add-Type -AssemblyName PresentationFramework
   <TextBlock Foreground="#51D9CE" FontWeight="Bold" Text="NEXUS"/>
   <TextBlock FontSize="38" FontWeight="SemiBold" Margin="0,8,0,24" Text="Рабочее пространство"/>
   <UniformGrid Columns="2"><Button Name="Chat" Content="ChatGPT Desktop"/><Button Name="Claude" Content="Claude Desktop"/><Button Name="Browser" Content="Браузер Nexus"/><Button Name="Files" Content="Мои документы"/></UniformGrid>
-  <Button Name="Network" Content="Проверить доступность AI-сервисов"/><CheckBox Name="Observe" Foreground="White" Margin="0,6,0,8" Content="Проверять выходной IP и настраивать часовой пояс"/><TextBlock Name="NodeState" Foreground="#AED2D6" TextWrapping="Wrap"/><TextBlock Name="Report" Foreground="#AED2D6" TextWrapping="Wrap"/>
+  <Button Name="Install" Visibility="Collapsed" Content="Завершить установку приложений"/><Button Name="Network" Content="Проверить доступность AI-сервисов"/><CheckBox Name="Observe" Foreground="White" Margin="0,6,0,8" Content="Проверять выходной IP и настраивать часовой пояс"/><TextBlock Name="NodeState" Foreground="#AED2D6" TextWrapping="Wrap"/><TextBlock Name="Report" Foreground="#AED2D6" TextWrapping="Wrap"/>
   </StackPanel></Grid>
 </Window>
 '@
@@ -25,13 +25,22 @@ function Open-App($name) {
     if ($app) { Start-Process explorer.exe "shell:AppsFolder\$($app.AppID)" }
     else { $window.FindName('Report').Text = "Приложение $name ещё не установлено. Откройте SETUP.CMD на диске NEXUS." }
 }
+$installedNames = @(Get-StartApps | Select-Object -ExpandProperty Name)
+$missing = @('ChatGPT','Claude' | Where-Object { $_ -notin $installedNames })
+if ($missing.Count) {
+    $window.FindName('Report').Text = 'Требуется установка: ' + ($missing -join ', ')
+    $window.FindName('Install').Visibility = 'Visible'
+}
+$window.FindName('Install').Add_Click({
+    $media = @(Get-Volume -FileSystemLabel NEXUS -ErrorAction SilentlyContinue | Where-Object DriveLetter)
+    if ($media.Count -ne 1) { $window.FindName('Report').Text = 'Подключите диск NexusSetup.iso и повторите.'; return }
+    Start-Process ($media[0].DriveLetter + ':\Setup.cmd')
+})
 $window.FindName('Chat').Add_Click({ Open-App 'ChatGPT' })
 $window.FindName('Claude').Add_Click({ Open-App 'Claude' })
 $window.FindName('Files').Add_Click({ Start-Process explorer.exe ([Environment]::GetFolderPath('MyDocuments')) })
 $window.FindName('Browser').Add_Click({
-    $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
-    if (Test-Path $edge) { Start-Process $edge '--no-first-run --user-data-dir="%LOCALAPPDATA%\NexusProfile"'.Replace('%LOCALAPPDATA%',$env:LOCALAPPDATA) }
-    else { $window.FindName('Report').Text = 'Установите Microsoft Edge внутри гостевой Windows.' }
+    Start-Process powershell.exe "-STA -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\Browser.ps1`""
 })
 $window.FindName('Network').Add_Click({ Start-Process powershell.exe "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\Check.ps1`"" })
 $flag = Join-Path $PSScriptRoot 'node-check.enabled'

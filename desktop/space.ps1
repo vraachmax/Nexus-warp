@@ -3,7 +3,7 @@ Import-Module Hyper-V
 $name = 'NEXUS AI Workspace'
 $switchName = 'NEXUS AI Private'
 $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
-if (!$vm -and !$env:NEXUS_BASE_IMAGE) { throw 'First launch requires a bootable Windows 11 Generation 2 VHDX.' }
+if (!$vm -and !$env:NEXUS_BASE_IMAGE) { throw 'First launch requires a Windows 11 x64 ISO or Generation 2 VHDX.' }
 $switch = Get-VMSwitch -Name $switchName -ErrorAction SilentlyContinue
 if (!$switch) { $switch = New-VMSwitch -Name $switchName -SwitchType Internal }
 if ($switch.SwitchType -ne 'Internal') { throw 'Unexpected switch type.' }
@@ -15,15 +15,20 @@ Set-NetIPInterface -InterfaceIndex $nic.ifIndex -Forwarding Disabled
 $disk = Join-Path $env:NEXUS_VM_ROOT 'Desktop.vhdx'
 if (!$vm) {
     $image = Get-Item -LiteralPath $env:NEXUS_BASE_IMAGE
-    if ($image.Extension -ne '.vhdx') { throw 'Select a bootable Windows VHDX.' }
-    $null = Get-VHD -Path $image.FullName
+    if ($image.Extension -notin '.iso','.vhdx') { throw 'Choose a Windows 11 x64 ISO or VHDX.' }
+    if ($image.Extension -eq '.vhdx') { $null = Get-VHD -Path $image.FullName }
     if (!(Test-Path -LiteralPath $disk)) {
-        $temp = "$disk.$([guid]::NewGuid()).tmp"
-        try { Copy-Item -LiteralPath $image.FullName -Destination $temp; Move-Item -LiteralPath $temp -Destination $disk }
-        finally { if (Test-Path $temp) { Remove-Item -LiteralPath $temp } }
+        $temp = Join-Path $env:NEXUS_VM_ROOT "$([guid]::NewGuid()).vhdx"
+        try {
+            if ($image.Extension -eq '.iso') { New-VHD -Path $temp -Dynamic -SizeBytes 96GB | Out-Null }
+            else { Copy-Item -LiteralPath $image.FullName -Destination $temp }
+            Move-Item -LiteralPath $temp -Destination $disk
+        } finally { if (Test-Path $temp) { Remove-Item -LiteralPath $temp } }
     }
+    if ($image.Extension -eq '.iso') { $image.FullName | Set-Content -LiteralPath (Join-Path $env:NEXUS_VM_ROOT 'install-media.txt') }
     $vm = New-VM -Name $name -Generation 2 -MemoryStartupBytes 4GB -VHDPath $disk -Path $env:NEXUS_VM_ROOT
 }
+if ($vm.State -eq 'Off') { Set-VM -VM $vm -AutomaticCheckpointsEnabled $false }
 $drives = @(Get-VMHardDiskDrive -VM $vm)
 if ($drives.Count -ne 1 -or $drives[0].Path -ne $disk) { throw 'Unexpected VM disk. Check Hyper-V Manager.' }
 $adapter = @(Get-VMNetworkAdapter -VM $vm)
@@ -48,8 +53,17 @@ if ($vm.State -eq 'Off') {
     Connect-VMNetworkAdapter -VMNetworkAdapter $adapter -SwitchName $switchName
     Set-VM -VM $vm -AutomaticStartAction Nothing -AutomaticStopAction Save -ProcessorCount 2
     if (!(Get-VMSecurity -VM $vm).TpmEnabled) { Set-VMKeyProtector -VM $vm -NewLocalKeyProtector; Enable-VMTPM -VM $vm }
-    $dvd = Get-VMDvdDrive -VM $vm | Select-Object -First 1
-    if ($dvd) { Set-VMDvdDrive -VMDvdDrive $dvd -Path $env:NEXUS_SETUP_ISO } else { Add-VMDvdDrive -VM $vm -Path $env:NEXUS_SETUP_ISO }
+    $media = Join-Path $env:NEXUS_VM_ROOT 'install-media.txt'
+    $dvds = @(Get-VMDvdDrive -VM $vm)
+    if ($dvds.Count -eq 0) { Add-VMDvdDrive -VM $vm -Path $env:NEXUS_SETUP_ISO }
+    else { Set-VMDvdDrive -VMDvdDrive $dvds[0] -Path $env:NEXUS_SETUP_ISO }
+    if (Test-Path -LiteralPath $media) {
+        $install = (Get-Content -LiteralPath $media -Raw).Trim()
+        if (!(Test-Path -LiteralPath $install)) { throw 'The selected Windows installation ISO is missing.' }
+        $osDvd = Add-VMDvdDrive -VM $vm -Path $install -Passthru
+        Set-VMFirmware -VM $vm -FirstBootDevice $osDvd
+        Remove-Item -LiteralPath $media
+    }
     Start-VM -VM $vm
 } elseif ($vm.State -eq 'Running' -or $vm.State -eq 'Saved') {
     if ($adapter.SwitchName -ne $switchName -or !(Test-Path $record) -or (Get-PolicyRecord) -ne (Get-Content -LiteralPath $record -Raw).Trim()) { throw 'Shut down the guest to reapply network isolation.' }

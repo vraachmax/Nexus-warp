@@ -207,7 +207,7 @@ $('#persistentForm').addEventListener('submit', async event => {
     if (values.node && previousAiNode && values.node !== previousAiNode &&
         !confirm('Сменить закреплённый сервер AI? Внешний IP может измениться.')) return;
     const result = await request('/api/desktop-space', 'POST', {
-      action: 'open', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: values.consent === 'on'
+      action: 'open', lockExit: values.lockexit === 'on', remember: values.remember === 'on', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: values.consent === 'on'
     });
     $('#desktopProgress').textContent = result.message;
     form.elements.link.value = '';
@@ -233,4 +233,82 @@ $('#workspaceSubscription').addEventListener('click', event => {
   source.value = '';
   navigate('ai');
   $('#persistentForm').elements.consent.focus();
+});
+
+$('#forgetAiLink').addEventListener('click', async () => {
+  try { $('#desktopProgress').textContent = (await request('/api/desktop-space','POST',{action:'forget'})).message; }
+  catch (error) { $('#desktopProgress').textContent = error.message; }
+});
+
+async function refreshBackups() {
+  const result = await request('/api/desktop-space','POST',{action:'backups'});
+  $('#backupName').replaceChildren(...result.names.map(name => new Option(name,name)));
+  return result.names.length;
+}
+$('#listDisks').addEventListener('click', async () => {
+  try { $('#backupReport').textContent = 'Доступно копий: ' + await refreshBackups(); }
+  catch(error) { $('#backupReport').textContent = error.message; }
+});
+async function updateBackup(action) {
+  const backup = $('#backupName').value;
+  if (action === 'restore' && (!backup || !confirm('Восстановить диск из ' + backup + '? Текущий диск будет сохранён отдельной копией.'))) return;
+  $('#backupReport').textContent = 'Копирование диска…';
+  try {
+    const result = await request('/api/desktop-space','POST',{action,backup,consent:true});
+    $('#backupReport').textContent = result.message;
+    await refreshBackups();
+  } catch(error) { $('#backupReport').textContent = error.message; }
+}
+$('#backupDisk').addEventListener('click', () => updateBackup('backup'));
+$('#restoreDisk').addEventListener('click', () => updateBackup('restore'));
+
+async function showSpaceState() {
+  if ($('#aiView').hidden || $('#homeOS').textContent !== 'WINDOWS') return;
+  try {
+    const s = await request('/api/desktop-space','POST',{action:'state'});
+    $('#spaceState').textContent = [s.notice || (s.connected ? 'Шлюз работает' : 'Шлюз остановлен'),
+      s.saved ? 'Подписка сохранена' : '', s.ip ? 'Закреплён IP ' + s.ip : ''].filter(Boolean).join(' · ');
+  } catch { /* The launcher holds the operation lock during provisioning. */ }
+}
+$('#resetExit').addEventListener('click', async () => {
+  if (!confirm('Сбросить закреплённый внешний IP? При следующем входе адрес может измениться.')) return;
+  try { $('#desktopProgress').textContent = (await request('/api/desktop-space','POST',{action:'reset-exit',consent:true})).message; await showSpaceState(); }
+  catch(error) { $('#desktopProgress').textContent = error.message; }
+});
+if (typeof setInterval === 'function') setInterval(showSpaceState,5000);
+
+$('#pickImage').addEventListener('click',async event => {
+  const button = event.currentTarget; button.disabled = true;
+  try {
+    const result = await request('/api/desktop-space','POST',{action:'pick-image'});
+    if (result.path) button.form.elements.image.value = result.path;
+  } catch(error) { $('#hostReport').textContent = error.message; }
+  finally { button.disabled = false; }
+});
+$('#checkHost').addEventListener('click', async () => {
+  $('#hostReport').textContent = 'Проверяем Windows…';
+  try {
+    const s = await request('/api/desktop-space','POST',{action:'preflight'});
+    $('#hostReport').textContent = [s.edition,s.admin ? 'Права администратора есть' : 'Откройте NEXUS от администратора',
+      s.hyperv ? 'Hyper-V работает' : 'Включите Hyper-V в компонентах Windows и перезагрузите компьютер',
+      'Свободно памяти: ' + s.freeMemoryGiB + ' ГБ', s.machine ? 'Пространство: ' + s.machine : ''].filter(Boolean).join(' · ');
+  } catch(error) { $('#hostReport').textContent = error.message; }
+});
+
+$('#enterWorkspace').addEventListener('click', async () => {
+  navigate('ai');
+  if ($('#homeOS').textContent !== 'WINDOWS') return;
+  const form = $('#persistentForm');
+  try {
+    const state = await request('/api/desktop-space','POST',{action:'state'});
+    if (!state.prepared || !state.saved) {
+      form.elements.link.focus();
+      return;
+    }
+    setBusy(form,true);
+    $('#desktopProgress').textContent = 'Открываем сохранённое пространство…';
+    const result = await request('/api/desktop-space','POST',{action:'open',consent:true});
+    $('#desktopProgress').textContent = result.message;
+  } catch(error) { $('#desktopProgress').textContent = error.message; }
+  finally { setBusy(form,false); }
 });
