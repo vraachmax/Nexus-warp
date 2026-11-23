@@ -1,5 +1,8 @@
+param([switch]$Headless)
 $ErrorActionPreference = 'Stop'
 Import-Module Hyper-V
+$viewer = Join-Path $env:SystemRoot 'System32\vmconnect.exe'
+if (!$Headless -and !(Test-Path -LiteralPath $viewer)) { throw 'Install Hyper-V GUI Management Tools (vmconnect.exe), then reopen NEXUS.' }
 $name = 'NEXUS AI Workspace'
 $switchName = 'NEXUS AI Private'
 $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
@@ -72,4 +75,4 @@ if ($vm.State -eq 'Off') {
 if (!(Get-NetFirewallRule -Name NexusDesktopGateway -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -Name NexusDesktopGateway -DisplayName 'NEXUS guest gateway' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 192.168.231.1 -LocalPort 7898 -RemoteAddress 192.168.231.2 -InterfaceAlias $nic.Name | Out-Null
 }
-Start-Process "$env:SystemRoot\System32\vmconnect.exe" -ArgumentList 'localhost','"NEXUS AI Workspace"'
+if (!$Headless) { Start-Process $viewer -ArgumentList 'localhost','"NEXUS AI Workspace"' }

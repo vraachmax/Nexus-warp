@@ -41,6 +41,11 @@ jobs:
           New-Item desktop/BrowserLib -ItemType Directory | Out-Null
           Copy-Item "$env:RUNNER_TEMP/webview/lib/net462/Microsoft.Web.WebView2.Core.dll","$env:RUNNER_TEMP/webview/lib/net462/Microsoft.Web.WebView2.Wpf.dll","$env:RUNNER_TEMP/webview/runtimes/win-x64/native/WebView2Loader.dll" desktop/BrowserLib
           & .\desktop\Browser.ps1 -SelfTest
+      - name: Start Hyper-V test machine and recover its disk
+        shell: powershell
+        run: |
+          python -m pip install pycdlib==1.15.0
+          & .\scripts\tests\hyperv-workspace.ps1
   package:
     runs-on: ubuntu-latest
     steps:
