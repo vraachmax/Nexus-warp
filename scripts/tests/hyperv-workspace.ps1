@@ -13,12 +13,12 @@ $null = New-VHD -Path $env:NEXUS_BASE_IMAGE -Dynamic -SizeBytes 128MB
 $env:NEXUS_SETUP_ISO = Join-Path $env:RUNNER_TEMP 'nexus-fixture.iso'
 python -c "import os,pycdlib; i=pycdlib.PyCdlib(); i.new(vol_ident='NEXUS'); i.write(os.environ['NEXUS_SETUP_ISO']); i.close()"
 if ($LASTEXITCODE) {throw 'Failed to create optical media'}
-& .\desktop\space.ps1
+& .\desktop\space.ps1 -Headless
 $vm = Get-VM $vmName
 if ($vm.State -ne 'Running') {throw 'Hyper-V did not start the fixture'}
 $acl = @(Get-VMNetworkAdapterExtendedAcl -VMName $vmName)
 if ($acl.Count -ne 3) {throw 'Missing network rules'}
-& .\desktop\space.ps1
+& .\desktop\space.ps1 -Headless
 $env:NEXUS_DISK_ACTION = 'backup'
 try { & .\desktop\backup.ps1; $accepted = $true } catch { $accepted = $false }
 if ($accepted) {throw 'Backup accepted a running VM'}
@@ -30,5 +30,5 @@ $env:NEXUS_DISK_ACTION = 'restore'
 $env:NEXUS_BACKUP_NAME = $copies[0].Name
 & .\desktop\backup.ps1
 if (@(Get-ChildItem "$env:NEXUS_VM_ROOT\Backups" -Filter '*.vhdx').Count -ne 2) {throw 'Previous disk was not preserved'}
-& .\desktop\space.ps1
+& .\desktop\space.ps1 -Headless
 if ((Get-VM $vmName).State -ne 'Running') {throw 'Restored VM did not start'}
