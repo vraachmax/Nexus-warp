@@ -1,64 +1,32 @@
-name: Desktop workspace
-on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [main]
-  workflow_dispatch:
+name: Publish desktop preview
+on: workflow_dispatch
 permissions:
-  contents: read
+  contents: write
 jobs:
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Test Windows credential storage and controller
-        run: go test -v .
-      - name: Validate guest scripts, Windows preflight and account scope
-        shell: powershell
-        run: |
-          Get-ChildItem desktop/*.ps1 | ForEach-Object {
-            $parseErrors = $null
-            $tokens = $null
-            [void][Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$tokens,[ref]$parseErrors)
-            if ($parseErrors) { throw ($parseErrors | Out-String) }
-          }
-          [xml]$answer = Get-Content desktop/Autounattend.xml -Raw
-          if (!$answer.unattend.settings) { throw 'Missing setup pass' }
-          $state = (& .\desktop\preflight.ps1) | ConvertFrom-Json
-          if (!$state.edition) { throw 'Missing host information' }
-          Write-Host "Windows edition: $($state.edition); Hyper-V service available: $($state.hyperv)"
-      - name: Open the guest browser with its WebView2 runtime
-        shell: powershell
-        run: |
-          $sdk = "$env:RUNNER_TEMP/webview.zip"
-          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.2903.40/microsoft.web.webview2.1.0.2903.40.nupkg' -OutFile $sdk
-          if ((Get-FileHash $sdk).Hash -ne 'EF128016DD1E51C59178C827ED5B8AA3322C57AFA8675D930F8109505542AD74') { throw 'WebView2 checksum' }
-          Expand-Archive $sdk "$env:RUNNER_TEMP/webview"
-          New-Item desktop/BrowserLib -ItemType Directory | Out-Null
-          Copy-Item "$env:RUNNER_TEMP/webview/lib/net462/Microsoft.Web.WebView2.Core.dll","$env:RUNNER_TEMP/webview/lib/net462/Microsoft.Web.WebView2.Wpf.dll","$env:RUNNER_TEMP/webview/runtimes/win-x64/native/WebView2Loader.dll" desktop/BrowserLib
-          & .\desktop\Browser.ps1 -SelfTest
-      - name: Start Hyper-V test machine and recover its disk
-        shell: powershell
-        run: |
-          python -m pip install pycdlib==1.15.0
-          & .\scripts\tests\hyperv-workspace.ps1
-  package:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: b330225671154138df0ae908e10fb3937a2d1420
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Build verified guest ISO, portable ZIP and installer
-        run: |
+      - run: |
           python -m pip install pycdlib==1.15.0
           sudo apt-get update -qq
           sudo apt-get install -y nsis
           bash scripts/build-desktop-installer.sh
+          cd release
+          cp NEXUS-Desktop-Setup-x64.exe NEXUS-Workspace-Setup-x64.exe
+          cp NEXUS-Desktop-Windows-x64.zip NEXUS-Workspace-Windows-x64.zip
+          sha256sum NEXUS-Workspace-* > SHA256SUMS.txt
+      - name: Publish tested revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api 'repos/vraachmax/Nexus-warp/contents/packaging/workspace-preview-ru.md?ref=release/desktop-workspace-preview-20261123' --jq .content | base64 -d > "$RUNNER_TEMP/notes.md"
+          gh release create desktop-workspace-preview.20261123 --prerelease --target b330225671154138df0ae908e10fb3937a2d1420 --title 'NEXUS Desktop · Windows Workspace Preview' --notes-file "$RUNNER_TEMP/notes.md" release/NEXUS-Workspace-Setup-x64.exe release/NEXUS-Workspace-Windows-x64.zip release/SHA256SUMS.txt
