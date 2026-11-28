@@ -97,3 +97,11 @@ input,textarea{display:block;width:100%;min-width:0;background:#111c21;border:1p
 }
 
 .hero-copy #enterWorkspace { margin:8px 0 14px; padding:12px 24px; }
+
+.workspace-card { max-width: 760px; margin-inline: auto; }
+.workspace-card h2 { margin: 0 0 20px; }
+.workspace-card .check-label { margin-block: 12px; }
+.workspace-card summary { cursor: pointer; padding-block: 12px; }
+.workspace-settings { margin-top: 16px; border-top: 1px solid #405058; }
+#desktopProgress:not(:empty) { padding: 12px; color: #e0f0f0; background: #263940; border-radius: 8px; }
+#desktopProgress:empty { display: none; }

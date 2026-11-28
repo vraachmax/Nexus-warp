@@ -130,7 +130,7 @@ test('bootstrap shows real backend state without claiming a verified VPN', async
 test('navigation works for all six screens and deep links', async () => {
   const h = harness();
   await h.settle();
-  assert.equal(h.element('currentSection').textContent, 'Главная');
+  assert.equal(h.element('currentSection').textContent, 'AI-пространство');
   for (const button of h.nav) {
     await button.dispatch('click');
     const id = button.dataset.view;

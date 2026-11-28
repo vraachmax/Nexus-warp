@@ -55,8 +55,7 @@ async function refresh() {
     remove.addEventListener('click',async()=>{if(!confirm(`Удалить профиль ${p.name}?`))return;try{await request('/api/profiles/'+encodeURIComponent(p.name),'DELETE');notice('Профиль удалён.');await refresh()}catch(e){notice(e.message,true)}});
     controls.append(toggle,remove);row.append(info,controls);target.append(row);
   }
-  if (status.diagnostic) $('#sideStatus').textContent=status.diagnostic;
-  else if (status.platform==='linux' && !status.root) notice('Для поднятия WireGuard через wg-quick требуются права администратора. Панель импорта и генерации работает без них.');
+  if (status.platform==='linux' && !status.root) notice('Для поднятия WireGuard через wg-quick требуются права администратора. Панель импорта и генерации работает без них.');
 }
 function fields(form) {return Object.fromEntries(new FormData(form).entries())}
 $('#createForm').addEventListener('submit',async e=>{
@@ -146,7 +145,7 @@ document.querySelectorAll('[data-view],[data-go]').forEach(button => {
   button.addEventListener('click',() => navigate(button.dataset.view || button.dataset.go));
 });
 window.addEventListener('hashchange',()=>switchMode(window.location.hash.slice(1)));
-switchMode(window.location.hash.slice(1) || 'home');
+switchMode(window.location.hash.slice(1) || 'ai');
 function updateAll() {
   return Promise.all([refresh(),refreshDesktopShield()]).catch(error => notice(error.message,true));
 }
@@ -194,11 +193,20 @@ async function selectAiNode(form) {
   previousAiNode = result.saved;
   select.value = previousAiNode;
   $('#aiNodeLabel').hidden = false;
+  showWorkspaceStep(true);
   select.focus();
 }
-$('#listAiNodes').addEventListener('click',async event => {
-  try { await selectAiNode(event.currentTarget.form); }
-  catch(error) { $('#desktopProgress').textContent = error.message; }
+function showWorkspaceStep(server) {
+  $('#subscriptionStep').hidden = server;
+  $('#serverStep').hidden = !server;
+  $('#editSubscription').hidden = !server;
+  $('#workspaceNext').textContent = server ? 'Открыть рабочий стол' : 'Показать серверы';
+  if (!server) $('#aiNodeLabel').hidden = true;
+}
+$('#editSubscription').addEventListener('click', () => {
+  showWorkspaceStep(false);
+  $('#desktopProgress').textContent = '';
+  $('#persistentForm').elements.link.focus();
 });
 $('#persistentForm').addEventListener('submit', async event => {
   event.preventDefault();
@@ -208,11 +216,18 @@ $('#persistentForm').addEventListener('submit', async event => {
   $('#desktopProgress').textContent = 'Подготовка диска и защищённого подключения…';
   try {
     if (/^happ:\/\/(?:crypto|crypt[2-5])\//i.test(values.link.trim())) {
+      $('#happOptions').parentElement.open = true;
       $('#happOptions').open = true;
       $('#desktopProgress').textContent = 'Нажмите «Передать ссылку в Happ», выберите сервер и подключите его локальный порт.';
       return;
     }
-    if (!$('#aiNodeLabel').hidden && !values.node) throw new Error('Выберите сервер для AI.');
+    if ($('#serverStep').hidden) {
+      $('#desktopProgress').textContent = 'Загружаем список серверов…';
+      await selectAiNode(form);
+      $('#desktopProgress').textContent = '';
+      return;
+    }
+    if (!values.node) throw new Error('Выберите сервер для AI.');
     if (values.node && previousAiNode && values.node !== previousAiNode &&
         !confirm('Сменить закреплённый сервер AI? Внешний IP может измениться.')) return;
     const result = await request('/api/desktop-space', 'POST', {
@@ -221,7 +236,7 @@ $('#persistentForm').addEventListener('submit', async event => {
     $('#desktopProgress').textContent = result.message;
     form.elements.link.value = '';
     form.elements.node.replaceChildren();
-    $('#aiNodeLabel').hidden = true;
+    showWorkspaceStep(false);
   } catch (error) {
     $('#desktopProgress').textContent = error.message;
     if (error.message.startsWith('Выберите сервер вручную')) {
@@ -240,6 +255,7 @@ $('#workspaceSubscription').addEventListener('click', event => {
   if (!source.reportValidity()) return;
   $('#persistentForm').elements.link.value = source.value.trim();
   $('#persistentForm').elements.deviceID.checked = event.currentTarget.form.elements.deviceID.checked;
+  showWorkspaceStep(false);
   source.value = '';
   navigate('ai');
   $('#persistentForm').elements.consent.focus();
@@ -277,6 +293,8 @@ async function showSpaceState() {
   if ($('#aiView').hidden || $('#homeOS').textContent !== 'WINDOWS') return;
   try {
     const s = await request('/api/desktop-space','POST',{action:'state'});
+    $('#savedLinkHint').hidden = !s.saved;
+    $('#stopGateway').hidden = !s.connected;
     if (!showedDesktopSetup && s.prepared === false) {
       $('#desktopSetup').open = true;
       showedDesktopSetup = true;
@@ -337,6 +355,7 @@ async function handoffHapp(form,report) {
     form.elements.link.value = '';
     navigate('ai');
   }
+  $('#happOptions').parentElement.open = true;
   $('#happOptions').open = true;
   $('#desktopProgress').textContent = result.message;
   $(report).textContent = result.message;
@@ -356,6 +375,6 @@ $('#useHappPort').addEventListener('click',event => {
   form.elements.link.value = 'socks5://127.0.0.1:' + port + '#Happ';
   form.elements.lockexit.checked = true;
   form.elements.node.replaceChildren();
-  $('#aiNodeLabel').hidden = true;
-  $('#desktopProgress').textContent = 'Подтвердите подключение, затем нажмите «Выбрать сервер для AI».';
+  showWorkspaceStep(false);
+  $('#desktopProgress').textContent = 'Подтвердите подключение, затем нажмите «Показать серверы».';
 });
