@@ -15,6 +15,8 @@ import (
 
 var ErrSubscription = errors.New("подписка недоступна или содержит неподдерживаемые данные")
 
+var ErrDeviceRequired = errors.New("Провайдер отклонил идентификацию устройства. Проверьте привязку и лимит устройств в подписке.")
+
 const maxSubscription = 1 << 20
 
 // PublicAddress excludes special-purpose ranges as well as private networks.
@@ -145,7 +147,7 @@ func subscriptionLines(body string) ([]string, error) {
 		u, _ := url.Parse(line)
 		if u != nil && strings.Contains(strings.ToLower(u.Fragment), "hwid") {
 			if addr, err := netip.ParseAddr(u.Hostname()); err == nil && !PublicAddress(addr) {
-				return nil, errors.New("Провайдер отклонил идентификацию устройства. Включите передачу ID Nexus и проверьте лимит устройств в подписке.")
+				return nil, ErrDeviceRequired
 			}
 		}
 		total++

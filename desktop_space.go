@@ -117,7 +117,7 @@ func gatewayConfig(n map[string]any, port int) []byte {
 	data, _ := json.Marshal(map[string]any{"port": port, "allow-lan": false, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "silent", "ipv6": false, "proxies": []any{n}, "rules": []string{"MATCH,Nexus tunnel"}})
 	return data
 }
-func launchDesktop(ctx context.Context, root, image string, node map[string]any, lockExit bool) error {
+func launchDesktop(ctx context.Context, root, image string, node map[string]any, lockExit, gatewayOnly bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -172,6 +172,9 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 		return err
 	}
 	setup := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", bootstrap)
+	if gatewayOnly {
+		setup.Args = append(setup.Args, "-GatewayOnly")
+	}
 	setup.Env = append(os.Environ(), "NEXUS_VM_ROOT="+root, "NEXUS_BASE_IMAGE="+image, "NEXUS_SETUP_ISO="+iso)
 	if output, e := setup.CombinedOutput(); e != nil {
 		return fmt.Errorf("Hyper-V: %s", strings.TrimSpace(string(output)))
@@ -224,12 +227,13 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 		if e == nil {
 			conn.Close()
 			pin := filepath.Join(root, "exit-ip")
+			ip, e := observeExit(ctx, upstream)
+			if e != nil {
+				_ = cmd.Process.Kill()
+				return e
+			}
 			if lockExit {
-				ip, e := observeExit(ctx, upstream)
-				if e == nil {
-					e = verifyExit(pin, ip)
-				}
-				if e != nil {
+				if e = verifyExit(pin, ip); e != nil {
 					_ = cmd.Process.Kill()
 					return e
 				}
@@ -387,7 +391,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, map[string]string{"message": "Шлюз остановлен. Диск пространства сохранён."})
 		return
 	}
-	if (body.Action != "open" && body.Action != "nodes") || !body.Consent {
+	if (body.Action != "connect" && body.Action != "open" && body.Action != "nodes") || !body.Consent {
 		fail(w, 400, errors.New("Подтвердите подключение к провайдеру"))
 		return
 	}
@@ -419,11 +423,10 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	lines := []string{body.Link}
 	if strings.HasPrefix(body.Link, "https://") {
 		var e error
-		root := ""
-		if body.DeviceID {
-			root = a.service.Root
+		lines, e = vpnhub.SubscriptionNodes(r.Context(), body.Link, "")
+		if body.DeviceID && errors.Is(e, vpnhub.ErrDeviceRequired) {
+			lines, e = vpnhub.SubscriptionNodes(r.Context(), body.Link, a.service.Root)
 		}
-		lines, e = vpnhub.SubscriptionNodes(r.Context(), body.Link, root)
 		if e != nil {
 			fail(w, 400, e)
 			return
@@ -466,6 +469,9 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	id := body.NodeID
 	if id == "" {
 		id = string(saved)
+	}
+	if id == "" && body.Action == "connect" {
+		id = choices[0]["id"]
 	}
 	node := nodes[id]
 	if node == nil {
@@ -523,8 +529,12 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, pinErr)
 		return
 	}
-	if err = launchDesktop(ctx, vmRoot, body.Image, node, body.LockExit || pinErr == nil || (node["type"] == "socks5" && node["server"] == "127.0.0.1")); err != nil {
+	if err = launchDesktop(ctx, vmRoot, body.Image, node, body.LockExit || pinErr == nil || (node["type"] == "socks5" && node["server"] == "127.0.0.1"), body.Action == "connect"); err != nil {
 		fail(w, 400, err)
+		return
+	}
+	if body.Action == "connect" {
+		send(w, 200, map[string]string{"message": "Шлюз пространства подключён. Выход через сервер проверен.", "nodeID": id})
 		return
 	}
 	send(w, 200, map[string]string{"message": "Окно Hyper-V открыто, локальный шлюз принимает соединения. Доступ к сервисам проверяется внутри гостя."})

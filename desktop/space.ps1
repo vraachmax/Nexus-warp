@@ -1,12 +1,12 @@
-param([switch]$Headless)
+param([switch]$Headless, [switch]$GatewayOnly)
 $ErrorActionPreference = 'Stop'
 Import-Module Hyper-V
 $viewer = Join-Path $env:SystemRoot 'System32\vmconnect.exe'
-if (!$Headless -and !(Test-Path -LiteralPath $viewer)) { throw 'Install Hyper-V GUI Management Tools (vmconnect.exe), then reopen NEXUS.' }
+if (!$GatewayOnly -and !$Headless -and !(Test-Path -LiteralPath $viewer)) { throw 'Install Hyper-V GUI Management Tools (vmconnect.exe), then reopen NEXUS.' }
 $name = 'NEXUS AI Workspace'
 $switchName = 'NEXUS AI Private'
 $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
-if (!$vm -and !$env:NEXUS_BASE_IMAGE) { throw 'First launch requires a Windows 11 x64 ISO or Generation 2 VHDX.' }
+if (!$GatewayOnly -and !$vm -and !$env:NEXUS_BASE_IMAGE) { throw 'First launch requires a Windows 11 x64 ISO or Generation 2 VHDX.' }
 $switch = Get-VMSwitch -Name $switchName -ErrorAction SilentlyContinue
 if (!$switch) { $switch = New-VMSwitch -Name $switchName -SwitchType Internal }
 if ($switch.SwitchType -ne 'Internal') { throw 'Unexpected switch type.' }
@@ -15,6 +15,7 @@ $ip = Get-NetIPAddress -IPAddress '192.168.231.1' -ErrorAction SilentlyContinue
 if ($ip -and $ip.InterfaceIndex -ne $nic.ifIndex) { throw '192.168.231.1 conflicts with an existing adapter.' }
 if (!$ip) { New-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress 192.168.231.1 -PrefixLength 24 | Out-Null }
 Set-NetIPInterface -InterfaceIndex $nic.ifIndex -Forwarding Disabled
+if ($GatewayOnly -and (!$vm -or $vm.State -eq 'Off')) { return }
 $disk = Join-Path $env:NEXUS_VM_ROOT 'Desktop.vhdx'
 if (!$vm) {
     $image = Get-Item -LiteralPath $env:NEXUS_BASE_IMAGE
@@ -70,9 +71,9 @@ if ($vm.State -eq 'Off') {
     Start-VM -VM $vm
 } elseif ($vm.State -eq 'Running' -or $vm.State -eq 'Saved') {
     if ($adapter.SwitchName -ne $switchName -or !(Test-Path $record) -or (Get-PolicyRecord) -ne (Get-Content -LiteralPath $record -Raw).Trim()) { throw 'Shut down the guest to reapply network isolation.' }
-    if ($vm.State -eq 'Saved') { Start-VM -VM $vm }
+    if (!$GatewayOnly -and $vm.State -eq 'Saved') { Start-VM -VM $vm }
 } else { throw 'Wait for the current VM operation to finish.' }
 if (!(Get-NetFirewallRule -Name NexusDesktopGateway -ErrorAction SilentlyContinue)) {
     New-NetFirewallRule -Name NexusDesktopGateway -DisplayName 'NEXUS guest gateway' -Direction Inbound -Action Allow -Protocol TCP -LocalAddress 192.168.231.1 -LocalPort 7898 -RemoteAddress 192.168.231.2 -InterfaceAlias $nic.Name | Out-Null
 }
-if (!$Headless) { Start-Process $viewer -ArgumentList 'localhost','"NEXUS AI Workspace"' }
+if (!$Headless -and !$GatewayOnly) { Start-Process $viewer -ArgumentList 'localhost','"NEXUS AI Workspace"' }

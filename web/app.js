@@ -186,7 +186,7 @@ $('#openSubscription').addEventListener('click', async event => {
 let previousAiNode = '';
 async function selectAiNode(form) {
   const values = fields(form);
-  const result = await request('/api/desktop-space', 'POST', {action:'nodes',deviceID:values.deviceID==='on',link:values.link.trim(),consent:values.consent==='on'});
+  const result = await request('/api/desktop-space', 'POST', {action:'nodes',deviceID:values.deviceID==='on',link:values.link.trim(),consent:true});
   const select = form.elements.node;
   select.replaceChildren(new Option('Выберите сервер', ''));
   for (const node of result.nodes) select.add(new Option(node.label,node.id));
@@ -200,9 +200,13 @@ function showWorkspaceStep(server) {
   $('#subscriptionStep').hidden = server;
   $('#serverStep').hidden = !server;
   $('#editSubscription').hidden = !server;
-  $('#workspaceNext').textContent = server ? 'Открыть рабочий стол' : 'Показать серверы';
+  $('#workspaceNext').textContent = server ? 'Открыть рабочий стол' : 'Подключить';
   if (!server) $('#aiNodeLabel').hidden = true;
 }
+$('#manualServer').addEventListener('click', async event => {
+  try { await selectAiNode(event.currentTarget.form); }
+  catch (error) { $('#desktopProgress').textContent = error.message; }
+});
 $('#editSubscription').addEventListener('click', () => {
   showWorkspaceStep(false);
   $('#desktopProgress').textContent = '';
@@ -222,16 +226,21 @@ $('#persistentForm').addEventListener('submit', async event => {
       return;
     }
     if ($('#serverStep').hidden) {
-      $('#desktopProgress').textContent = 'Загружаем список серверов…';
-      await selectAiNode(form);
-      $('#desktopProgress').textContent = '';
+      $('#desktopProgress').textContent = 'Подключаем шлюз и проверяем выход через сервер…';
+      const result = await request('/api/desktop-space','POST',{action:'connect',link:values.link.trim(),deviceID:values.deviceID==='on',consent:true,remember:values.remember==='on',lockExit:values.lockexit==='on'});
+      previousAiNode = result.nodeID;
+      form.elements.node.replaceChildren(new Option('Подключённый сервер',result.nodeID));
+      $('#aiNodeLabel').hidden = true;
+      showWorkspaceStep(true);
+      $('#desktopProgress').textContent = result.message;
+      $('#stopGateway').hidden = false;
       return;
     }
     if (!values.node) throw new Error('Выберите сервер для AI.');
     if (values.node && previousAiNode && values.node !== previousAiNode &&
         !confirm('Сменить закреплённый сервер AI? Внешний IP может измениться.')) return;
     const result = await request('/api/desktop-space', 'POST', {
-      action: 'open', deviceID:values.deviceID==='on', lockExit: values.lockexit === 'on', remember: values.remember === 'on', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: values.consent === 'on'
+      action: 'open', deviceID:values.deviceID==='on', lockExit: values.lockexit === 'on', remember: values.remember === 'on', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: true
     });
     $('#desktopProgress').textContent = result.message;
     form.elements.link.value = '';
@@ -246,7 +255,7 @@ $('#persistentForm').addEventListener('submit', async event => {
   finally { setBusy(form, false); }
 });
 $('#stopGateway').addEventListener('click', async () => {
-  try { $('#desktopProgress').textContent = (await request('/api/desktop-space','POST',{action:'stop'})).message; }
+  try { $('#desktopProgress').textContent = (await request('/api/desktop-space','POST',{action:'stop'})).message; showWorkspaceStep(false); $('#stopGateway').hidden = true; }
   catch (error) { $('#desktopProgress').textContent = error.message; }
 });
 
@@ -258,7 +267,7 @@ $('#workspaceSubscription').addEventListener('click', event => {
   showWorkspaceStep(false);
   source.value = '';
   navigate('ai');
-  $('#persistentForm').elements.consent.focus();
+  $('#workspaceNext').focus();
 });
 
 $('#forgetAiLink').addEventListener('click', async () => {
@@ -348,7 +357,7 @@ $('#enterWorkspace').addEventListener('click', async () => {
 
 async function handoffHapp(form,report) {
   const result = await request('/api/subscription-import','POST',{
-    client:'happ',link:form.elements.link.value.trim(),consent:form.elements.consent.checked
+    client:'happ',link:form.elements.link.value.trim(),consent:form.id === 'persistentForm' || form.elements.consent.checked
   });
   if (form.id === 'subscriptionForm') {
     $('#persistentForm').elements.link.value = form.elements.link.value.trim();
