@@ -62,3 +62,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y nsis
           bash scripts/build-desktop-installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-Desktop-Setup-x64
+          path: release/NEXUS-Desktop-Setup-x64.exe
+          if-no-files-found: error
