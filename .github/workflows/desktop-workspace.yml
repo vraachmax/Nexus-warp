@@ -62,3 +62,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y nsis
           bash scripts/build-desktop-installer.sh
+      - name: Upload Windows installer and portable archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-Desktop-Windows-x64
+          path: |
+            release/NEXUS-Desktop-Setup-x64.exe
+            release/NEXUS-Desktop-Windows-x64.zip
+          if-no-files-found: error
