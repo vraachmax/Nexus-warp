@@ -22,7 +22,7 @@ func TestHappImports(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"hy2://demo@example.org:443", "happ://add/socks5://127.0.0.1:10808"} {
-		r, e := FetchPreview(context.Background(), s)
+		r, e := FetchPreview(context.Background(), s, "")
 		if e != nil || len(r) != 1 {
 			t.Fatal("direct node preview")
 		}

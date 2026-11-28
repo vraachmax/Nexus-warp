@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -32,7 +33,7 @@ func PublicAddress(ip netip.Addr) bool {
 
 // FetchPreview intentionally retains neither the URL nor credentials. It returns
 // protocol counts only, not a claim that any endpoint is valid or connected.
-func FetchPreview(ctx context.Context, link string) (map[string]int, error) {
+func FetchPreview(ctx context.Context, link string, deviceRoot string) (map[string]int, error) {
 	normalized, e := NormalizeImport(link)
 	if e != nil {
 		return nil, e
@@ -47,14 +48,14 @@ func FetchPreview(ctx context.Context, link string) (map[string]int, error) {
 	if desc.Kind == "single-node" {
 		return map[string]int{desc.Protocol: 1}, nil
 	}
-	body, err := fetchSubscription(ctx, normalized)
+	body, err := fetchSubscription(ctx, normalized, deviceRoot)
 	if err != nil {
 		return nil, err
 	}
 	return PreviewSubscription(body)
 }
 
-func fetchSubscription(ctx context.Context, link string) (string, error) {
+func fetchSubscription(ctx context.Context, link, deviceRoot string) (string, error) {
 	d, err := InspectLink(link)
 	if err != nil || d.Kind != "subscription" {
 		return "", ErrSubscription
@@ -87,6 +88,13 @@ func fetchSubscription(ctx context.Context, link string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", strings.TrimSpace(link), nil)
 	if err != nil {
 		return "", ErrSubscription
+	}
+	if deviceRoot != "" {
+		id, e := deviceID(deviceRoot, link)
+		if e != nil {
+			return "", e
+		}
+		req.Header.Set("X-Hwid", id)
 	}
 	req.Header.Set("User-Agent", "NEXUS-Subscription-Preview/0.6")
 	resp, err := client.Do(req)
@@ -134,6 +142,12 @@ func subscriptionLines(body string) ([]string, error) {
 		if err != nil || d.Kind != "single-node" {
 			return nil, ErrSubscription
 		}
+		u, _ := url.Parse(line)
+		if u != nil && strings.Contains(strings.ToLower(u.Fragment), "hwid") {
+			if addr, err := netip.ParseAddr(u.Hostname()); err == nil && !PublicAddress(addr) {
+				return nil, errors.New("Провайдер отклонил идентификацию устройства. Включите передачу ID Nexus и проверьте лимит устройств в подписке.")
+			}
+		}
 		total++
 		if total > 1000 {
 			return nil, ErrSubscription
@@ -158,8 +172,8 @@ func PreviewSubscription(body string) (map[string]int, error) {
 	}
 	return counts, nil
 }
-func SubscriptionNodes(ctx context.Context, link string) ([]string, error) {
-	body, err := fetchSubscription(ctx, link)
+func SubscriptionNodes(ctx context.Context, link, deviceRoot string) ([]string, error) {
+	body, err := fetchSubscription(ctx, link, deviceRoot)
 	if err != nil {
 		return nil, err
 	}

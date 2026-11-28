@@ -113,10 +113,10 @@ $('#subscriptionForm').addEventListener('submit', async e => {
     $('#subscriptionResult').textContent = 'Зашифрованная ссылка Happ. Нажмите «Открыть в Happ», чтобы импортировать её.';
     return;
   }
-  const result=await request('/api/subscription-preview','POST',{link:data.link,consent:data.consent==='on'});
+  const result=await request('/api/subscription-preview','POST',{link:data.link,deviceID:data.deviceID==='on',consent:data.consent==='on'});
   $('#subscriptionResult').textContent=Object.entries(result.protocols).map(([p,n])=>`${p}: ${n}`).join(' · ')+' — форматы распознаны; узлы не проверены, VPN не подключён.';
  } catch(error) { $('#subscriptionResult').textContent=error.message; }
- finally { if (!/^happ:\/\/(?:crypto|crypt[2-5])\//i.test(form.elements.link.value.trim())) form.elements.link.value=''; setBusy(form,false); }
+ finally { setBusy(form,false); }
 });
 
 // All screens share one localhost dashboard and the same capability truth.
@@ -187,7 +187,7 @@ $('#openSubscription').addEventListener('click', async event => {
 let previousAiNode = '';
 async function selectAiNode(form) {
   const values = fields(form);
-  const result = await request('/api/desktop-space', 'POST', {action:'nodes',link:values.link.trim(),consent:values.consent==='on'});
+  const result = await request('/api/desktop-space', 'POST', {action:'nodes',deviceID:values.deviceID==='on',link:values.link.trim(),consent:values.consent==='on'});
   const select = form.elements.node;
   select.replaceChildren(new Option('Выберите сервер', ''));
   for (const node of result.nodes) select.add(new Option(node.label,node.id));
@@ -216,7 +216,7 @@ $('#persistentForm').addEventListener('submit', async event => {
     if (values.node && previousAiNode && values.node !== previousAiNode &&
         !confirm('Сменить закреплённый сервер AI? Внешний IP может измениться.')) return;
     const result = await request('/api/desktop-space', 'POST', {
-      action: 'open', lockExit: values.lockexit === 'on', remember: values.remember === 'on', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: values.consent === 'on'
+      action: 'open', deviceID:values.deviceID==='on', lockExit: values.lockexit === 'on', remember: values.remember === 'on', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: values.consent === 'on'
     });
     $('#desktopProgress').textContent = result.message;
     form.elements.link.value = '';
@@ -239,6 +239,7 @@ $('#workspaceSubscription').addEventListener('click', event => {
   const source = event.currentTarget.form.elements.link;
   if (!source.reportValidity()) return;
   $('#persistentForm').elements.link.value = source.value.trim();
+  $('#persistentForm').elements.deviceID.checked = event.currentTarget.form.elements.deviceID.checked;
   source.value = '';
   navigate('ai');
   $('#persistentForm').elements.consent.focus();
@@ -271,10 +272,15 @@ async function updateBackup(action) {
 $('#backupDisk').addEventListener('click', () => updateBackup('backup'));
 $('#restoreDisk').addEventListener('click', () => updateBackup('restore'));
 
+let showedDesktopSetup = false;
 async function showSpaceState() {
   if ($('#aiView').hidden || $('#homeOS').textContent !== 'WINDOWS') return;
   try {
     const s = await request('/api/desktop-space','POST',{action:'state'});
+    if (!showedDesktopSetup && s.prepared === false) {
+      $('#desktopSetup').open = true;
+      showedDesktopSetup = true;
+    }
     $('#spaceState').textContent = [s.notice || (s.connected ? 'Шлюз работает' : 'Шлюз остановлен'),
       s.saved ? 'Подписка сохранена' : '', s.ip ? 'Закреплён IP ' + s.ip : ''].filter(Boolean).join(' · ');
   } catch { /* The launcher holds the operation lock during provisioning. */ }
@@ -316,7 +322,7 @@ $('#enterWorkspace').addEventListener('click', async () => {
     }
     setBusy(form,true);
     $('#desktopProgress').textContent = 'Открываем сохранённое пространство…';
-    const result = await request('/api/desktop-space','POST',{action:'open',consent:true});
+    const result = await request('/api/desktop-space','POST',{action:'open',consent:true,deviceID:form.elements.deviceID.checked});
     $('#desktopProgress').textContent = result.message;
   } catch(error) { $('#desktopProgress').textContent = error.message; }
   finally { setBusy(form,false); }

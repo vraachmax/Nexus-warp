@@ -143,7 +143,7 @@ test('navigation works for all six screens and deep links', async () => {
   assert.equal(h.element('homeView').hidden, true);
 });
 
-test('subscription inspection uses consent and clears sensitive input', async () => {
+test('subscription inspection uses consent and retains the masked link for workspace handoff', async () => {
   const h = harness();
   await h.settle();
   const form = h.element('subscriptionForm');
@@ -152,8 +152,8 @@ test('subscription inspection uses consent and clears sensitive input', async ()
   const request = h.calls.find(call => call.path === '/api/subscription-preview');
   assert.ok(request);
   assert.equal(request.options.method, 'POST');
-  assert.deepEqual(JSON.parse(request.options.body), {link: 'https://vpn.example/SECRET', consent: true});
-  assert.equal(form.elements.link.value, '');
+  assert.deepEqual(JSON.parse(request.options.body), {link: 'https://vpn.example/SECRET', consent: true, deviceID: false});
+  assert.equal(form.elements.link.value, 'private-credential');
   assert.match(h.element('subscriptionResult').textContent, /узлы не проверены/);
   assert.doesNotMatch(h.element('subscriptionResult').textContent, /SECRET/);
 });
