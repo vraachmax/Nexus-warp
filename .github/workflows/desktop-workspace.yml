@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        type: boolean
+        default: false
+        description: Publish a downloadable preview after Windows tests
 permissions:
   contents: read
 jobs:
@@ -47,6 +52,9 @@ jobs:
           python -m pip install pycdlib==1.15.0
           & .\scripts\tests\hyperv-workspace.ps1
   package:
+    needs: windows
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,3 +70,11 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y nsis
           bash scripts/build-desktop-installer.sh
+      - name: Publish installer preview
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: release
+        run: |
+          sha256sum NEXUS-Desktop-Setup-x64.exe > SHA256SUMS.txt
+          gh release create "desktop-preview-${GITHUB_RUN_ID}" --prerelease --target "$GITHUB_SHA" --title "NEXUS Desktop · Windows x64" --notes "Предварительная сборка с Telegram Web и WhatsApp Web в гостевом браузере." NEXUS-Desktop-Setup-x64.exe SHA256SUMS.txt

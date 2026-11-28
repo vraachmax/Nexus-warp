@@ -1,4 +1,4 @@
-param([switch]$Headless)
+param([switch]$Headless, [long]$StartupMemoryBytes = 4GB)
 $ErrorActionPreference = 'Stop'
 Import-Module Hyper-V
 $viewer = Join-Path $env:SystemRoot 'System32\vmconnect.exe'
@@ -29,7 +29,7 @@ if (!$vm) {
         } finally { if (Test-Path $temp) { Remove-Item -LiteralPath $temp } }
     }
     if ($image.Extension -eq '.iso') { $image.FullName | Set-Content -LiteralPath (Join-Path $env:NEXUS_VM_ROOT 'install-media.txt') }
-    $vm = New-VM -Name $name -Generation 2 -MemoryStartupBytes 4GB -VHDPath $disk -Path $env:NEXUS_VM_ROOT
+    $vm = New-VM -Name $name -Generation 2 -MemoryStartupBytes $StartupMemoryBytes -VHDPath $disk -Path $env:NEXUS_VM_ROOT
 }
 if ($vm.State -eq 'Off') { Set-VM -VM $vm -AutomaticCheckpointsEnabled $false }
 $drives = @(Get-VMHardDiskDrive -VM $vm)

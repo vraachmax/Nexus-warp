@@ -12,6 +12,10 @@ try {
 <DockPanel><Grid DockPanel.Dock="Top" Margin="10"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
 <Button Name="Back" Content="←" Padding="12,5"/><Button Name="Forward" Grid.Column="1" Content="→" Padding="12,5"/><Button Name="Reload" Grid.Column="2" Content="↻" Padding="12,5"/>
 <TextBox Name="Address" Grid.Column="3" Margin="8,0" VerticalContentAlignment="Center" Padding="8" ToolTip="HTTPS-адрес"/><Button Name="Go" Grid.Column="4" Content="Перейти" Padding="12,5"/></Grid>
+<StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="10,0,10,6">
+<Button Name="Telegram" Content="Telegram Web" Padding="12,5" Margin="0,0,8,0"/>
+<Button Name="WhatsApp" Content="WhatsApp Web" Padding="12,5"/>
+</StackPanel>
 <TextBlock Name="Message" DockPanel.Dock="Bottom" Foreground="#BED5DC" Margin="12,3" Text="Браузер Nexus · защищённое пространство"/>
 <Grid Name="HostPanel"/></DockPanel></Window>
 '@
@@ -49,6 +53,8 @@ try {
         $core.Add_NavigationCompleted({param($sender,$navigation)
             $message.Text = if ($navigation.IsSuccess) { 'Nexus Browser' } else { "Ошибка загрузки: $($navigation.WebErrorStatus)" }
         })
+        $win.FindName('Telegram').Add_Click({ $view.Source = [Uri]'https://web.telegram.org/' })
+        $win.FindName('WhatsApp').Add_Click({ $view.Source = [Uri]'https://web.whatsapp.com/' })
         $address.Focus()
         if ($SelfTest) {
             $script:browserReady = !$core.Settings.AreHostObjectsAllowed -and !$core.Settings.IsWebMessageEnabled
