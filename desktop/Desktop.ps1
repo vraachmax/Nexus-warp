@@ -14,7 +14,7 @@
   <Grid Margin="36"><StackPanel VerticalAlignment="Center">
   <TextBlock Foreground="#51D9CE" FontWeight="Bold" Text="NEXUS"/>
   <TextBlock FontSize="38" FontWeight="SemiBold" Margin="0,8,0,24" Text="Рабочее пространство"/>
-  <UniformGrid Columns="2"><Button Name="Chat" Content="ChatGPT Desktop"/><Button Name="Claude" Content="Claude Desktop"/><Button Name="Browser" Content="Браузер Nexus"/><Button Name="Files" Content="Мои документы"/></UniformGrid>
+  <UniformGrid Columns="2"><Button Name="Chat" Content="ChatGPT Desktop"/><Button Name="Claude" Content="Claude Desktop"/><Button Name="Browser" Content="Браузер Nexus"/><Button Name="Messenger" Content="Веб-мессенджер"/><Button Name="Files" Content="Мои документы"/></UniformGrid>
   <Button Name="Install" Visibility="Collapsed" Content="Завершить установку приложений"/><Button Name="Network" Content="Проверить доступность AI-сервисов"/><CheckBox Name="Observe" Foreground="White" Margin="0,6,0,8" Content="Проверять выходной IP и настраивать часовой пояс"/><TextBlock Name="NodeState" Foreground="#AED2D6" TextWrapping="Wrap"/><TextBlock Name="Report" Foreground="#AED2D6" TextWrapping="Wrap"/>
   </StackPanel></Grid>
 </Window>
@@ -41,6 +41,9 @@ $window.FindName('Claude').Add_Click({ Open-App 'Claude' })
 $window.FindName('Files').Add_Click({ Start-Process explorer.exe ([Environment]::GetFolderPath('MyDocuments')) })
 $window.FindName('Browser').Add_Click({
     Start-Process powershell.exe "-STA -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\Browser.ps1`""
+})
+$window.FindName('Messenger').Add_Click({
+    Start-Process powershell.exe "-STA -WindowStyle Hidden -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\Browser.ps1`" -Messenger"
 })
 $window.FindName('Network').Add_Click({ Start-Process powershell.exe "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\Check.ps1`"" })
 $flag = Join-Path $PSScriptRoot 'node-check.enabled'

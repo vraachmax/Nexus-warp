@@ -1,4 +1,4 @@
-﻿param([switch]$SelfTest)
+﻿param([switch]$SelfTest, [switch]$Messenger)
 $ErrorActionPreference = 'Stop'
 $script:browserReady = $false
 Add-Type -AssemblyName PresentationFramework
@@ -24,11 +24,22 @@ try {
     $null = $win.FindName('HostPanel').Children.Add($view)
     $address = $win.FindName('Address')
     $message = $win.FindName('Message')
+    $bookmark = Join-Path $env:LOCALAPPDATA 'NexusBrowser\messenger.txt'
+    if ($Messenger) {
+        $win.Title = 'Nexus · Веб-мессенджер'
+        $message.Text = 'Введите HTTPS-адрес веб-мессенджера. Nexus запомнит адрес сайта в гостевой Windows.'
+    }
     function Visit-Address {
         $text = $address.Text.Trim()
         if ($text -notmatch '^[a-z][a-z0-9+.-]*:') { $text = 'https://' + $text }
         $uri = $null
-        if ([Uri]::TryCreate($text,'Absolute',[ref]$uri) -and $uri.Scheme -eq 'https' -and $uri.Host) { $view.Source = $uri }
+        if ([Uri]::TryCreate($text,'Absolute',[ref]$uri) -and $uri.Scheme -eq 'https' -and $uri.Host -and !$uri.UserInfo) {
+            if ($Messenger) {
+                [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($bookmark)) | Out-Null
+                [IO.File]::WriteAllText($bookmark, $uri.GetLeftPart([UriPartial]::Authority))
+            }
+            $view.Source = $uri
+        }
         else { $message.Text = 'Введите полный HTTPS-адрес сайта.' }
     }
     $view.Add_CoreWebView2InitializationCompleted({param($s,$eventArgs)
@@ -49,6 +60,10 @@ try {
         $core.Add_NavigationCompleted({param($sender,$navigation)
             $message.Text = if ($navigation.IsSuccess) { 'Nexus Browser' } else { "Ошибка загрузки: $($navigation.WebErrorStatus)" }
         })
+        if ($Messenger -and (Test-Path -LiteralPath $bookmark)) {
+            $address.Text = [IO.File]::ReadAllText($bookmark)
+            Visit-Address
+        }
         $address.Focus()
         if ($SelfTest) {
             $script:browserReady = !$core.Settings.AreHostObjectsAllowed -and !$core.Settings.IsWebMessageEnabled
