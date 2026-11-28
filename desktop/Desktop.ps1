@@ -46,7 +46,7 @@ $window.FindName('Network').Add_Click({ Start-Process powershell.exe "-NoProfile
 $flag = Join-Path $PSScriptRoot 'node-check.enabled'
 $toggle = $window.FindName('Observe')
 $state = $window.FindName('NodeState')
-$toggle.ToolTip = 'Через выбранный узел выполняются запросы к IPinfo, Tor Project, GitHub (список VPN X4BNet) и Spamhaus при входе и каждые 15 минут.'
+$toggle.ToolTip = 'Через выбранный узел выполняются запросы к IPinfo для определения выходного IP и часового пояса при входе и каждые 15 минут.'
 $toggle.IsChecked = Test-Path $flag
 $script:nextCheck = [datetime]::MinValue
 $script:nodeJob = $null
@@ -72,7 +72,7 @@ $timer.Add_Tick({
         }
     } elseif ([datetime]::UtcNow -ge $script:nextCheck) {
         $state.Text = 'Проверяем выходной IP…'
-        $script:nodeJob = Start-Job -ScriptBlock { param($entry) & $entry } -ArgumentList (Join-Path $PSScriptRoot Node.ps1)
+        $script:nodeJob = Start-Job -ScriptBlock { param($entry) & $entry -TimeZoneOnly } -ArgumentList (Join-Path $PSScriptRoot Node.ps1)
     }
 })
 $timer.Start()
