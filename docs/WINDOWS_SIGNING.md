@@ -1,0 +1,9 @@
+# Подпись Windows NEXUS (Authenticode)
+Обычный preview остаётся неподписанным до получения доверенного сертификата издателя. Скрипт scripts/sign-native-windows.ps1 создаёт отдельный подписанный ZIP и NSIS installer из portable ZIP. Запускать на Windows с NSIS, Windows SDK SignTool и сертификатом Code Signing в CurrentUser/My, доступным через защищённый провайдер ключа/HSM. Указать thumbprint сертификата. Не передавать PFX, секреты или пароли в чат, репозиторий или аргументы.
+```powershell
+.\scripts\sign-native-windows.ps1 -PortableZip .\NEXUS-Native-Windows-x64.zip -OutputDir .\signed-release -Thumbprint CERTIFICATE_THUMBPRINT
+```
+Подписываются NEXUS-Desktop.exe и NEXUS-Connect.exe, встроенный деинсталлятор и установщик NSIS. SHA-256 и RFC3161 timestamp для production. Проверяется Authenticode /pa, точный сертификат и метка времени. Xray/Mihomo/Wintun не переподписываются; исходные хеши сохраняются. Архив и контрольные суммы пересоздаются после подписи.
+CI выпускает непереносимый тестовый ключ на одноразовом Windows runner, доверяет публичному сертификату только на время теста, проверяет установленные EXE и деинсталлятор, удаляет сертификат и файлы. Тестовые сертификаты и сборки не публикуются. Для публичного распространения нужен доверенный Code Signing сертификат CA либо Microsoft Artifact Signing с подтверждённой личностью/организацией при доступности услуги. Облачная подпись потребует отдельной настройки SignTool Dlib и профиля; текущий скрипт рассчитан на сертификат в хранилище Windows. SmartScreen учитывает репутацию, подпись не гарантирует отсутствие предупреждений сразу. UAC остаётся там, где нужны админские права.
+https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options
+https://learn.microsoft.com/windows/apps/package-and-deploy/smartscreen-reputation

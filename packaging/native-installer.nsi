@@ -5,6 +5,10 @@ Name "NEXUS Native Preview"
 OutFile "NEXUS-Native-Setup-x64.exe"
 InstallDir "$PROGRAMFILES64\NEXUS Native"
 RequestExecutionLevel admin
+!ifdef NEXUS_SIGN
+  !uninstfinalize 'cmd.exe /d /c nexus-sign.cmd "%1"' = 0
+  !finalize 'cmd.exe /d /c nexus-sign.cmd "%1"' = 0
+!endif
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH

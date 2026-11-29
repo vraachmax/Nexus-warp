@@ -126,9 +126,29 @@ jobs:
             native-screens/*.png
             native-screens/*-layout.json
           if-no-files-found: error
+  authenticode-smoke:
+    runs-on: windows-latest
+    needs: [package]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: native-artifact
+      - name: Install NSIS if needed
+        shell: powershell
+        run: |
+          $x86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          if (!(Test-Path "$x86\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS install failed' }
+          }
+      - name: Verify Authenticode with disposable test certificate
+        shell: powershell
+        run: .\scripts\tests\authenticode-smoke.ps1 -PortableZip .\native-artifact\NEXUS-Native-Windows-x64.zip
   publish-native-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/native-windows-client-v2'
-    needs: [windows, package, native-installer-smoke]
+    needs: [windows, package, native-installer-smoke, authenticode-smoke]
     runs-on: ubuntu-latest
     permissions:
       contents: write
