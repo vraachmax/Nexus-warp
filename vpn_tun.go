@@ -152,6 +152,7 @@ func tunStateLocked(owner string)map[string]any{
  state["active"]=tunAdapterUp()&&!s.started.IsZero()
  state["nodeID"]=s.id;state["label"]=s.label;state["delay"]=s.delay
  if !s.started.IsZero(){state["seconds"]=int(time.Since(s.started).Seconds())}
+ if state["active"]==false{state["notice"]="Движок запущен, но адаптер не подтверждён. Отключите туннель и проверьте сеть."}
  return state
 }
 

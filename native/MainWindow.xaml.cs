@@ -57,7 +57,20 @@ public partial class MainWindow : Window
             }
         }
     }
-    public MainWindow() => InitializeComponent();
+    private readonly System.Windows.Threading.DispatcherTimer tunTimer = new() { Interval = TimeSpan.FromSeconds(5) };
+    private bool pollingTun;
+    public MainWindow()
+    {
+        InitializeComponent();
+        tunTimer.Tick += async (_,_) =>
+        {
+            if (busy || pollingTun || !controller.IsAuthorized || currentPage != "vpn" || (!tunActive && tunNodeId.Length == 0)) return;
+            pollingTun = true;
+            try { await RefreshTunState(); }
+            catch { tunActive = false; VpnHeadline.Text = "Связь со службой потеряна"; VpnStatus.Text = "Состояние туннеля неизвестно."; UpdatePowerAppearance(); }
+            finally { pollingTun = false; }
+        };
+    }
 
     private static string Str(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
     private static bool Bool(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
@@ -71,6 +84,7 @@ public partial class MainWindow : Window
         HostState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба запущена" : "Служба не запущена";
         Notice.Text = "При первом импорте или подключении Windows запросит разрешение.";
         Controls.IsEnabled = true;
+        tunTimer.Start();
     }
     private async Task EnsureAuthorized()
     {
@@ -83,7 +97,7 @@ public partial class MainWindow : Window
     private async void AuthorizeClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
     private async Task Run(Func<Task> work)
     {
-        if (busy) return;
+        if (busy || pollingTun) return;
         busy = true; Controls.IsEnabled = false; AuthorizeButton.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
         try { if (!controller.IsAuthorized) await EnsureAuthorized(); await work(); }
         catch (Exception ex) { Notice.Text = ex.Message; if (SavedHint.Text == "Загрузка списка серверов…") SavedHint.Text = "Импорт не завершён. Причина указана в строке состояния."; }
@@ -168,10 +182,12 @@ public partial class MainWindow : Window
     }
     private void ApplyTunState(JsonElement state)
     {
+        bool wasTun = tunActive || tunNodeId.Length > 0;
         tunActive = Bool(state,"active"); tunNodeId = Str(state,"nodeID");
         if (tunActive) { VpnHeadline.Text = "TUN активен"; SelectedVpn.Text = Str(state,"label"); }
         else if (Bool(state,"occupied")) VpnHeadline.Text = "VPN занят";
         else if (Bool(state,"adapter")) VpnHeadline.Text = "Требуется диагностика";
+        else if (wasTun) VpnHeadline.Text = "TUN остановлен";
         var notice = Str(state,"notice"); if (notice.Length > 0) VpnStatus.Text = notice;
         UpdatePowerAppearance();
     }
@@ -524,7 +540,8 @@ public partial class MainWindow : Window
     private void CloseClick(object sender, RoutedEventArgs e) => Close();
     private void OnClosing(object? sender, CancelEventArgs e)
     {
-        if (busy) { e.Cancel = true; return; }
+        if (busy || pollingTun) { e.Cancel = true; return; }
+        tunTimer.Stop();
         controller.Dispose();
         // The SCM-owned controller and its network processes are independent of the window.
     }
