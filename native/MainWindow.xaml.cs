@@ -47,6 +47,7 @@ public partial class MainWindow : Window
             Controls.IsEnabled = true;
             HostState.Text = "Сеанс управления разрешён";
             AuthorizeButton.Content = "Управление разрешено";
+            ShowPage(currentPage);
             await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
         }
         catch (Exception ex)
@@ -62,7 +63,7 @@ public partial class MainWindow : Window
         busy = true; Controls.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
         try { await work(); }
         catch (Exception ex) { Notice.Text = ex.Message; }
-        finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = ready; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.Content = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = currentPage != "vpn"; SpaceNav.IsEnabled = currentPage != "space"; SettingsNav.IsEnabled = currentPage != "settings"; }
+        finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = ready; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.Content = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = true; }
     }
     private async Task Refresh()
     {
@@ -85,9 +86,10 @@ public partial class MainWindow : Window
         PreparationPanel.Visibility = SpacePanel.Visibility = page == "space" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
         WorkspaceState.Text = page == "vpn" ? "Подписки и сетевые профили • без виртуальной машины" : page == "space" ? spaceStatus : "Состояние компонентов Windows";
-        VpnNav.IsEnabled = page != "vpn";
-        SpaceNav.IsEnabled = page != "space";
-        SettingsNav.IsEnabled = page != "settings";
+        VpnNav.Tag = page == "vpn" ? "selected" : "";
+        SpaceNav.Tag = page == "space" ? "selected" : "";
+        SettingsNav.Tag = page == "settings" ? "selected" : "";
+        VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = !busy;
     }
     private void VpnNavClick(object sender, RoutedEventArgs e) => ShowPage("vpn");
     private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); await Run(Refresh); }
@@ -111,6 +113,8 @@ public partial class MainWindow : Window
             VpnProfiles.Items.Add(item);
             if (item.Name == selected) VpnProfiles.SelectedItem = item;
         }
+        VpnHeadline.Text = "Подключение не проверено";
+        foreach (var p in result.GetProperty("profiles").EnumerateArray()) if (Bool(p, "connected")) { VpnHeadline.Text = "Интерфейс активен"; break; }
         var diag = Str(result, "diagnostic");
         VpnStatus.Text = diag.Length > 0 ? "WireGuard недоступен или требует настройки. Проверьте установленный клиент." : "Интерфейсы проверены; активный интерфейс не гарантирует интернет.";
     }
@@ -147,10 +151,11 @@ public partial class MainWindow : Window
             Nodes.Items.Add(item);
             if (item.Id == previousId) Nodes.SelectedItem = item;
         }
+        NodeCount.Text = Nodes.Items.Count.ToString();
         SavedHint.Text = Nodes.SelectedItem is Node selected ? "Ранее выбранный сервер: " + selected.Label : "Выберите сервер из списка.";
         Notice.Text = "Список загружен. Подключение ещё не проверено.";
     }
-    private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(LoadNodes);
+    private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(async () => { if (Link.Password.Trim().Length > 0) { try { await LoadNodes(); } catch { var p = await Request("api/subscription-preview", HttpMethod.Post, new { link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true }); Notice.Text = "Формат: " + Str(p, "format") + ". Не удалось загрузить совместимые серверы. Системное подключение этого формата может быть недоступно."; } } else await LoadNodes(); });
     private async void RefreshClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
     private void PickImageClick(object sender, RoutedEventArgs e)
     {
@@ -189,6 +194,23 @@ public partial class MainWindow : Window
         Process.Start(start);
     });
     private async void StopClick(object sender, RoutedEventArgs e) => await Run(async () => { var result = await Api(new { action = "stop" }); Notice.Text = Str(result, "message"); await Refresh(); });
+    internal void CapturePages(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        foreach (string page in new[] { "vpn", "space", "settings" })
+        {
+            ShowPage(page);
+            RootLayout.UpdateLayout();
+            int width = (int)Math.Ceiling(RootLayout.ActualWidth), height = (int)Math.Ceiling(RootLayout.ActualHeight);
+            if (width < 1 || height < 1) throw new InvalidOperationException("No WPF layout");
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render(RootLayout);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var file = File.Create(Path.Combine(directory, page + ".png"));
+            encoder.Save(file);
+        }
+    }
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (busy) { e.Cancel = true; return; }

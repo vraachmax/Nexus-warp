@@ -34,6 +34,14 @@ try {
     if ($guest.status -ne 200 -or $guest.body.connected -ne $false) { throw 'Unexpected guest state' }
     $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
     if ($service.ProcessId -ne $servicePid -or $service.State -ne 'Running') { throw 'Service did not survive client disconnect' }
+    $screens = Join-Path (Get-Location) 'native-screens'
+    New-Item -ItemType Directory -Path $screens -Force | Out-Null
+    $capture = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -ArgumentList @('--capture-ui',('"' + $screens + '"')) -PassThru
+    if (!$capture.WaitForExit(30000)) { $capture.Kill(); throw 'WPF capture timed out' }
+    if ($capture.ExitCode -ne 0) { throw 'WPF capture failed' }
+    foreach ($screen in @('vpn.png','space.png','settings.png')) {
+        if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing WPF screen $screen" }
+    }
     $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru
     try {
         $deadline = (Get-Date).AddSeconds(25)

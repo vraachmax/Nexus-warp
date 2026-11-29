@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, feature/native-windows-client-v2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -91,3 +91,31 @@ jobs:
       - name: Install native app, verify SCM and IPC, uninstall
         shell: powershell
         run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-Actual-WPF-Screens
+          path: native-screens/*.png
+          if-no-files-found: error
+  publish-native-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/native-windows-client-v2'
+    needs: [windows, package, native-installer-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Actual-WPF-Screens
+          path: screens
+      - name: Publish tested native preview as a public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="native-preview-${GITHUB_SHA:0:12}"
+          (cd binaries && sha256sum -c NEXUS-Native-Windows-x64.sha256)
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "NEXUS Native 0.6 • $tag" --notes "Windows x64 unsigned preview. Installer and controller smoke checks passed. System VPN for HTTPS subscriptions and complete AI isolation are not release-ready." binaries/NEXUS-Native-Setup-x64.exe binaries/NEXUS-Native-Windows-x64.zip binaries/NEXUS-Native-Windows-x64.sha256 screens/vpn.png screens/space.png screens/settings.png

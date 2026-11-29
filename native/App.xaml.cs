@@ -16,6 +16,13 @@ public partial class App : Application
             catch { Shutdown(1); }
             return;
         }
+        if (e.Args.Length == 2 && e.Args[0] == "--capture-ui")
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            try { var capture = new MainWindow(); capture.Show(); await Dispatcher.InvokeAsync(() => capture.CapturePages(e.Args[1]), System.Windows.Threading.DispatcherPriority.ApplicationIdle); capture.Close(); Shutdown(0); }
+            catch { Shutdown(1); }
+            return;
+        }
         if (e.Args.Length != 0) { Shutdown(2); return; }
         var window = new MainWindow();
         MainWindow = window;
