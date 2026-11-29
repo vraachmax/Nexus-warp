@@ -145,7 +145,7 @@ public partial class MainWindow : Window
         SavedHint.Text = Nodes.SelectedItem is Node selected ? "Ранее выбранный сервер: " + selected.Label : "Выберите сервер из списка.";
         Notice.Text = "Список загружен. Подключение ещё не проверено.";
     }
-    private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(LoadNodes); Notice.Text = "Формат: " + Str(p, "format") + ". Не удалось загрузить совместимые серверы. Системное подключение этого формата может быть недоступно."; } } else await LoadNodes(); });
+    private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(LoadNodes);
     private async void RefreshClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
     private void PickImageClick(object sender, RoutedEventArgs e)
     {
