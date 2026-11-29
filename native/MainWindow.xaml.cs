@@ -34,36 +34,25 @@ public partial class MainWindow : Window
     {
         ShowPage("vpn");
         HostState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба NEXUS запущена" : "Служба NEXUS не запущена. Проверьте установку.";
-        WorkspaceState.Text = "Для изменения сетевых настроек разрешите управление.";
+        Notice.Text = "При первом импорте или подключении Windows запросит разрешение.";
+        Controls.IsEnabled = true;
     }
-    private async void AuthorizeClick(object sender, RoutedEventArgs e)
+    private async Task EnsureAuthorized()
     {
-        if (busy) return;
-        AuthorizeButton.IsEnabled = false;
-        try
-        {
-            await controller.Authorize();
-            ready = true;
-            Controls.IsEnabled = true;
-            HostState.Text = "Сеанс управления разрешён";
-            AuthorizeButton.Content = "Управление разрешено";
-            ShowPage(currentPage);
-            await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
-        }
-        catch (Exception ex)
-        {
-            ready = false; Controls.IsEnabled = false;
-            HostState.Text = "Сеанс не открыт: " + ex.Message;
-        }
-        finally { AuthorizeButton.IsEnabled = !controller.IsAuthorized; }
+        if (!ControllerTransport.ServiceRunning(out _)) throw new InvalidOperationException("Служба NEXUS не запущена. Проверьте установку.");
+        await controller.Authorize();
+        ready = true;
+        HostState.Text = "Сеанс управления разрешён";
+        AuthorizeButton.Content = "Управление разрешено";
     }
+    private async void AuthorizeClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
     private async Task Run(Func<Task> work)
     {
-        if (busy || !ready) return;
-        busy = true; Controls.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
-        try { await work(); }
-        catch (Exception ex) { Notice.Text = ex.Message; }
-        finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = ready; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.Content = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = true; }
+        if (busy) return;
+        busy = true; Controls.IsEnabled = false; AuthorizeButton.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
+        try { if (!controller.IsAuthorized) await EnsureAuthorized(); await work(); }
+        catch (Exception ex) { Notice.Text = ex.Message; if (SavedHint.Text == "Загрузка списка серверов…") SavedHint.Text = "Импорт не завершён. Причина указана в строке состояния."; }
+        finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = true; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.Content = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = true; }
     }
     private async Task Refresh()
     {
@@ -92,8 +81,8 @@ public partial class MainWindow : Window
         VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = !busy;
     }
     private void VpnNavClick(object sender, RoutedEventArgs e) => ShowPage("vpn");
-    private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); await Run(Refresh); }
-    private async void SettingsNavClick(object sender, RoutedEventArgs e) { ShowPage("settings"); await Run(Refresh); }
+    private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); if (controller.IsAuthorized) await Run(Refresh); }
+    private async void SettingsNavClick(object sender, RoutedEventArgs e) { ShowPage("settings"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void PreviewClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         if (string.IsNullOrWhiteSpace(Link.Password)) { Notice.Text = "Введите ссылку для проверки формата."; return; }
@@ -142,6 +131,7 @@ public partial class MainWindow : Window
     private async void DisconnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(false));
     private async Task LoadNodes()
     {
+        Nodes.Items.Clear(); NodeCount.Text = "0"; SavedHint.Text = "Загрузка списка серверов…";
         var r = await Api(new { action = "nodes", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
         previousId = Str(r, "saved");
         Nodes.Items.Clear();
@@ -155,7 +145,7 @@ public partial class MainWindow : Window
         SavedHint.Text = Nodes.SelectedItem is Node selected ? "Ранее выбранный сервер: " + selected.Label : "Выберите сервер из списка.";
         Notice.Text = "Список загружен. Подключение ещё не проверено.";
     }
-    private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(async () => { if (Link.Password.Trim().Length > 0) { try { await LoadNodes(); } catch { var p = await Request("api/subscription-preview", HttpMethod.Post, new { link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true }); Notice.Text = "Формат: " + Str(p, "format") + ". Не удалось загрузить совместимые серверы. Системное подключение этого формата может быть недоступно."; } } else await LoadNodes(); });
+    private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(LoadNodes); Notice.Text = "Формат: " + Str(p, "format") + ". Не удалось загрузить совместимые серверы. Системное подключение этого формата может быть недоступно."; } } else await LoadNodes(); });
     private async void RefreshClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
     private void PickImageClick(object sender, RoutedEventArgs e)
     {

@@ -25,3 +25,6 @@ VPN Hub and AI Space are distinct native views. HTTPS preview/listing is shared,
 
 ### Installed service migration
 The current native build requires Setup.exe. The WPF GUI connects to the SCM-managed NEXUS service via an administrator-only named pipe instead of launching the local HTTP controller. The service uses its own profile and does not automatically migrate the old user data. No standard-user authorization yet: UAC remains required. The ZIP by itself is not a ready-to-run package. The installer smoke job checks service registration, IPC and removal, not actual VPN traffic or VM connectivity.
+
+## Native UI refresh
+The default UI now permits browsing and input before elevation. The first controller operation requests a UAC session; navigation alone does not. The application displays an honest interface state and separate HTTPS catalog and WireGuard controls. Build captures actual WPF visual trees as PNGs during Windows smoke tests. A push to the dedicated v2 branch publishes an unsigned prerelease to GitHub Releases only after all native CI gates pass. This is not a production release or evidence of real subscription compatibility.

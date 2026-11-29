@@ -27,7 +27,7 @@
    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Grid Margin="0,0,0,20"><StackPanel><TextBlock x:Name="PageTitle" Text="VPN Hub" FontSize="33" FontWeight="SemiBold"/><TextBlock x:Name="WorkspaceState" Text="Подписки и сетевые профили" Foreground="{StaticResource Muted}" Margin="0,5,0,0" FontSize="13"/></StackPanel><Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#252932" CornerRadius="12" Padding="12,6"><TextBlock Text="PREVIEW" FontSize="10" Foreground="#C5CDD8"/></Border></Grid>
    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel x:Name="Controls" IsEnabled="False" Margin="0,0,12,0">
+    <StackPanel x:Name="Controls" IsEnabled="True" Margin="0,0,12,0">
      <Border x:Name="VpnPanel" Style="{StaticResource Card}">
       <StackPanel>
        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -45,7 +45,7 @@
      </Border>
      <Border x:Name="CatalogPanel" Style="{StaticResource Card}">
       <StackPanel>
-       <Grid><StackPanel><TextBlock Text="Подписки и серверы" FontSize="19" FontWeight="SemiBold"/><TextBlock Text="Добавьте ссылку провайдера" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/></StackPanel></Grid>
+       <Grid><StackPanel><TextBlock Text="Подписки и серверы" FontSize="19" FontWeight="SemiBold"/><TextBlock Text="Вставьте HTTPS-ссылку или ключ провайдера" FontSize="12" Foreground="{StaticResource Muted}" Margin="0,4,0,0"/></StackPanel></Grid>
        <Grid Margin="0,16,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><PasswordBox x:Name="Link" VerticalContentAlignment="Center" AutomationProperties.Name="Ссылка подписки"/><Button Grid.Column="1" Style="{StaticResource Primary}" Content="Импорт" Click="LoadNodesClick" Margin="8,0,0,0"/></Grid>
        <Expander Header="Параметры импорта" Foreground="{StaticResource Muted}" Margin="0,12,0,12"><StackPanel Margin="12,4,0,0"><CheckBox x:Name="Remember" IsChecked="True" Content="Сохранить подписку для AI Space"/><CheckBox x:Name="DeviceRegistration" Content="Регистрация у провайдера (HWID, может занять слот)"/><WrapPanel><Button Content="Проверить формат" Click="PreviewClick"/><Button Content="Обновить состояние" Click="RefreshClick"/></WrapPanel></StackPanel></Expander>
        <Grid Margin="0,0,0,8"><TextBlock Text="Доступные серверы" FontWeight="SemiBold" FontSize="13"/><TextBlock x:Name="NodeCount" Text="0" HorizontalAlignment="Right" Foreground="{StaticResource Muted}" FontSize="12"/></Grid>
@@ -61,7 +61,7 @@
      </Border>
     </StackPanel>
    </ScrollViewer>
-   <Border Grid.Row="2" BorderBrush="#30343E" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,4,0,0"><StackPanel><ProgressBar x:Name="Progress" Height="3" Foreground="#B8F36E" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,8"/><TextBlock x:Name="Notice" Text="Разрешите управление для импорта и подключения." Foreground="{StaticResource Muted}" FontSize="12" AutomationProperties.LiveSetting="Polite"/></StackPanel></Border>
+   <Border Grid.Row="2" BorderBrush="#30343E" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,4,0,0"><StackPanel><ProgressBar x:Name="Progress" Height="3" Foreground="#B8F36E" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,8"/><TextBlock x:Name="Notice" Text="Для подключения и импорта потребуется подтверждение Windows." Foreground="{StaticResource Muted}" FontSize="12" AutomationProperties.LiveSetting="Polite"/></StackPanel></Border>
   </Grid>
  </Grid>
 </Window>
