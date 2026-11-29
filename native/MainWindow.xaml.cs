@@ -91,6 +91,7 @@ public partial class MainWindow : Window
         VpnPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
         PreparationPanel.Visibility = SpacePanel.Visibility = page == "space" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        if (page == "settings") ServiceState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба Windows запущена" : "Служба не запущена";
         WorkspaceState.Text = page == "vpn" ? "Подписки и сетевые профили • без виртуальной машины" : page == "space" ? spaceStatus : "Состояние компонентов Windows";
         VpnNav.Tag = page == "vpn" ? "selected" : "";
         SpaceNav.Tag = page == "space" ? "selected" : "";
@@ -140,6 +141,7 @@ public partial class MainWindow : Window
             if (new FileInfo(dlg.FileName).Length > 16000) throw new InvalidOperationException("Конфигурация слишком велика.");
             await Request("api/profiles", HttpMethod.Post, new { name = Path.GetFileNameWithoutExtension(dlg.FileName), config = await File.ReadAllTextAsync(dlg.FileName) });
             Notice.Text = "Профиль импортирован.";
+            VpnDetailsPanel.IsExpanded = true;
             await RefreshVpn();
         });
     }
@@ -154,7 +156,7 @@ public partial class MainWindow : Window
     {
         if (VpnProfiles.SelectedItem is not VpnProfile profile) { await RefreshVpn(); if (VpnProfiles.Items.Count == 1) VpnProfiles.SelectedIndex = 0; }
         if (VpnProfiles.SelectedItem is VpnProfile selected) await ToggleVpn(!selected.Connected);
-        else Notice.Text = "Выберите профиль WireGuard в правой колонке.";
+        else { VpnDetailsPanel.IsExpanded = true; Notice.Text = "Выберите профиль WireGuard в правой колонке."; }
     });
     private void VpnSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
@@ -170,6 +172,16 @@ public partial class MainWindow : Window
         string query = ServerSearch.Text.Trim();
         Nodes.Items.Filter = item => item is Node n && n.Label.Contains(query, StringComparison.OrdinalIgnoreCase);
         EmptyNodes.Visibility = Nodes.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private void ReleasesClick(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("https://github.com/vraachmax/Nexus-warp/releases") { UseShellExecute = true }); }
+        catch { Notice.Text = "Не удалось открыть страницу релизов."; }
+    }
+    private void RefreshServiceClick(object sender, RoutedEventArgs e)
+    {
+        ServiceState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба Windows запущена" : "Служба не запущена";
+        Notice.Text = "Состояние службы обновлено.";
     }
     private void AutoStartClick(object sender, RoutedEventArgs e)
     {
