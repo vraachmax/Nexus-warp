@@ -261,6 +261,7 @@ func (a *api) toggle(w http.ResponseWriter, r *http.Request, on bool) {
 	}
 	var err error
 	if on {
+		if tunOccupied(){fail(w,409,errors.New("Сначала отключите системный TUN"));return}
 		err = a.service.Connect(body.Name)
 	} else {
 		err = a.service.Disconnect(body.Name)

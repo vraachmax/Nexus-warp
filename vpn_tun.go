@@ -1,0 +1,203 @@
+package main
+
+import (
+ "bytes"
+ "context"
+ "crypto/rand"
+ "crypto/sha256"
+ "encoding/hex"
+ "encoding/json"
+ "errors"
+ "io"
+ "net"
+ "net/http"
+ "net/url"
+ "os"
+ "os/exec"
+ "path/filepath"
+ "runtime"
+ "strings"
+ "sync"
+ "time"
+)
+
+const tunDevice = "NexusVPN"
+const coreHash = "5a0231811a80b27477ebdee15684b41946d01afbd2114534e9a4b256125ca147"
+var tunMu sync.Mutex
+var currentTun *tunSession
+var tunNotice string
+
+type tunSession struct {
+ owner,id,label,dir,controller,secret string
+ cmd *exec.Cmd
+ done chan struct{}
+ started time.Time
+ delay int
+}
+
+// All routes and DNS policy are generated here. Provider objects cannot
+// supply listeners or routes. This is ordinary VPN, not a verified kill switch.
+func tunConfig(node map[string]any,controller,secret string) ([]byte,error){
+ if node["name"]!="Nexus tunnel" || controller=="" || secret==""{return nil,errors.New("invalid tunnel configuration")}
+ return json.Marshal(map[string]any{
+ "mode":"rule","log-level":"silent","allow-lan":false,"ipv6":true,
+ "external-controller":controller,"secret":secret,
+ "tun":map[string]any{"enable":true,"device":tunDevice,"stack":"mixed","auto-route":true,"strict-route":true,"auto-detect-interface":true,"dns-hijack":[]string{"any:53","tcp://any:53"},"inet6-address":[]string{"fdfe:dcba:9876::1/126"}},
+ "dns":map[string]any{"enable":true,"ipv6":true,"enhanced-mode":"fake-ip","fake-ip-range":"198.18.0.1/16","default-nameserver":[]string{"1.1.1.1"},"proxy-server-nameserver":[]string{"https://1.1.1.1/dns-query"},"nameserver":[]string{"https://1.1.1.1/dns-query#Nexus tunnel"}},
+ "proxies":[]any{node},"rules":[]string{"MATCH,Nexus tunnel"},
+ })
+}
+func verifiedTunCore()(string,error){
+ exe,e:=os.Executable();if e!=nil{return "",e}
+ core:=filepath.Join(filepath.Dir(exe),"mihomo.exe")
+ f,e:=os.Open(core);if e!=nil{return "",errors.New("Сетевой движок отсутствует; переустановите NEXUS")}
+ defer f.Close()
+ h:=sha256.New();if _,e=io.Copy(h,f);e!=nil||hex.EncodeToString(h.Sum(nil))!=coreHash{return "",errors.New("Контрольная сумма сетевого движка не совпадает")}
+ return core,nil
+}
+func tunAdapterUp()bool{
+ ifs,e:=net.Interfaces();if e!=nil{return false}
+ for _,i:=range ifs{if strings.EqualFold(i.Name,tunDevice)&&i.Flags&net.FlagUp!=0{return true}}
+ return false
+}
+func tunOccupied()bool{
+ tunMu.Lock();defer tunMu.Unlock()
+ return currentTun!=nil||tunAdapterUp()
+}
+func tunRequest(ctx context.Context,s *tunSession,method,path string,body []byte)([]byte,error){
+ tr:=&http.Transport{Proxy:nil,DisableKeepAlives:true}
+ defer tr.CloseIdleConnections()
+ client:=&http.Client{Transport:tr,Timeout:10*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+ req,e:=http.NewRequestWithContext(ctx,method,"http://"+s.controller+path,bytes.NewReader(body));if e!=nil{return nil,e}
+ req.Header.Set("Authorization","Bearer "+s.secret);req.Header.Set("Content-Type","application/json")
+ resp,e:=client.Do(req);if e!=nil{return nil,errors.New("Локальный контроллер TUN недоступен")}
+ defer resp.Body.Close()
+ if resp.StatusCode<200||resp.StatusCode>=300{return nil,errors.New("Локальный контроллер TUN отклонил запрос")}
+ return io.ReadAll(io.LimitReader(resp.Body,65536))
+}
+func tunProbe(ctx context.Context,s *tunSession)(int,error){
+ q:=url.Values{"url":{"https://www.gstatic.com/generate_204"},"timeout":{"5000"}}
+ data,e:=tunRequest(ctx,s,"GET","/proxies/Nexus%20tunnel/delay?"+q.Encode(),nil)
+ if e!=nil{return 0,e}
+ var d struct{Delay int}
+ if json.Unmarshal(data,&d)!=nil||d.Delay<=0||d.Delay>10000{return 0,errors.New("Выбранный сервер не прошёл проверку HTTPS")}
+ return d.Delay,nil
+}
+func waitTunDown()bool{
+ for i:=0;i<40;i++{if !tunAdapterUp(){return true};time.Sleep(100*time.Millisecond)}
+ return !tunAdapterUp()
+}
+// Caller owns tunMu. API disables TUN before stopping process so engine has
+// a chance to undo routes/DNS. Force termination is a bounded fallback.
+func stopTunLocked(s *tunSession)error{
+ ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+ _,_ = tunRequest(ctx,s,"PATCH","/configs",[]byte(`{"tun":{"enable":false}}`))
+ cancel()
+ _=s.cmd.Process.Kill()
+ select{case <-s.done:case <-time.After(5*time.Second):return errors.New("Движок не остановился; требуется диагностика")}
+ if currentTun==s{currentTun=nil}
+ if !waitTunDown(){tunNotice="Адаптер остался активен; требуется диагностика Windows";return errors.New(tunNotice)}
+ tunNotice="Туннель остановлен; обычная сеть может быть доступна"
+ return nil
+}
+func startTunLocked(ctx context.Context,root,owner,id,label string,node map[string]any,validateOnly bool)error{
+ if runtime.GOOS!="windows"{return errors.New("TUN требует Windows")}
+ if currentTun!=nil||tunAdapterUp(){return errors.New("Сначала отключите текущий TUN или оставшийся адаптер")}
+ core,e:=verifiedTunCore();if e!=nil{return e}
+ if e=os.MkdirAll(root,0700);e!=nil{return errors.New("Не удалось подготовить каталог TUN")}
+ dir,e:=os.MkdirTemp(root,"tun-");if e!=nil{return errors.New("Не удалось подготовить каталог TUN")}
+ owned:=true
+ defer func(){if owned{_ = os.RemoveAll(dir)}}()
+ lease,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{return e}
+ defer lease.Close()
+ var token [32]byte;if _,e=rand.Read(token[:]);e!=nil{return e}
+ s:=&tunSession{owner:owner,id:id,label:label,dir:dir,controller:lease.Addr().String(),secret:hex.EncodeToString(token[:]),done:make(chan struct{})}
+ config,e:=tunConfig(node,s.controller,s.secret);if e!=nil{return e}
+ path:=filepath.Join(dir,"config.json")
+ if os.WriteFile(path,config,0600)!=nil{return errors.New("Не удалось создать конфигурацию TUN")}
+ defer clear(config)
+ // -t parses config without enabling the adapter.
+ if exec.CommandContext(ctx,core,"-t","-d",dir,"-f",path).Run()!=nil{return errors.New("Mihomo отклонил конфигурацию TUN")}
+ if validateOnly{return nil}
+ lease.Close()
+ s.cmd=exec.Command(core,"-d",dir,"-f",path)
+ if e=s.cmd.Start();e!=nil{return errors.New("Не удалось запустить сетевой движок")}
+ release,e:=bindGateway(s.cmd.Process.Pid)
+ if e!=nil{_ = s.cmd.Process.Kill();_ = s.cmd.Wait();return errors.New("Не удалось привязать движок к службе Windows")}
+ owned=false
+ currentTun=s
+ go func(){
+  _=s.cmd.Wait();release();_ = os.RemoveAll(dir);close(s.done)
+  tunMu.Lock();defer tunMu.Unlock()
+  if currentTun==s{currentTun=nil;tunNotice="Движок остановился. Kill Switch не подтверждён; обычная сеть может быть доступна."}
+ }()
+ for i:=0;i<80;i++{
+  select{case <-s.done:currentTun=nil;return errors.New("Движок завершился при запуске TUN");case <-ctx.Done():_ = stopTunLocked(s);return errors.New("Истекло время запуска TUN");default:}
+  if tunAdapterUp(){
+   probeCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
+   delay,err:=tunProbe(probeCtx,s);cancel()
+   if err==nil{s.delay=delay;s.started=time.Now();tunNotice="Адаптер активен; HTTPS через узел проверен. Общая маршрутизация и Kill Switch не подтверждены.";return nil}
+  }
+  time.Sleep(150*time.Millisecond)
+ }
+ _ = stopTunLocked(s)
+ return errors.New("Не удалось подтвердить адаптер и HTTPS через выбранный сервер")
+}
+func tunStateLocked(owner string)map[string]any{
+ state:=map[string]any{"active":false,"adapter":tunAdapterUp(),"verifiedRouting":false,"killSwitch":false,"notice":tunNotice}
+ s:=currentTun
+ if s==nil{return state}
+ select{case <-s.done:return state;default:}
+ if s.owner!=owner{state["occupied"]=true;state["notice"]="VPN запущен другим авторизованным аккаунтом";return state}
+ state["active"]=tunAdapterUp()&&!s.started.IsZero()
+ state["nodeID"]=s.id;state["label"]=s.label;state["delay"]=s.delay
+ if !s.started.IsZero(){state["seconds"]=int(time.Since(s.started).Seconds())}
+ return state
+}
+
+// Find the exact selected node in the saved source, and re-fetch it under the
+// original owner's authorization. No automatic substitution on provider changes.
+func resolveTunNode(ctx context.Context,root,sourceID,nodeID string)(map[string]any,string,error){
+ catalogMutex.Lock()
+ data,e:=newCatalogStore(root).read()
+ catalogMutex.Unlock()
+ if e!=nil{return nil,"",e}
+ src:=data.find(sourceID)
+ if src==nil{return nil,"",errors.New("Подписка не найдена")}
+ label:=""
+ for _,row:=range src.Rows{if row["id"]==nodeID{label=row["label"];break}}
+ if label==""{return nil,"",errors.New("Сервер не найден в сохранённой подписке")}
+ _,nodes,_,_,e:=loadNodeCatalog(ctx,root,src.Link,src.DeviceID)
+ if e!=nil{return nil,"",e}
+ node:=nodes[nodeID];if node==nil{return nil,"",errors.New("Сервер изменился; обновите подписку и выберите заново")}
+ return node,label,nil
+}
+func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
+ if !method(w,r,"POST"){return}
+ owner,_:=r.Context().Value(catalogOwnerKey{}).(string)
+ if owner==""||a.service==nil||!controllerServiceMode{fail(w,403,errors.New("TUN доступен только в авторизованной службе"));return}
+ var body struct{Action,SourceID,NodeID string;Consent bool}
+ if decode(w,r,&body)!=nil{fail(w,400,errors.New("Неверный запрос TUN"));return}
+ if body.Action=="state"{tunMu.Lock();defer tunMu.Unlock();send(w,200,tunStateLocked(owner));return}
+ if !body.Consent{fail(w,403,errors.New("Подтвердите сетевую операцию"));return}
+ if body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
+ desktopLock.Lock();defer desktopLock.Unlock()
+ tunMu.Lock();defer tunMu.Unlock()
+ if body.Action=="disconnect"{
+  if currentTun!=nil{if currentTun.owner!=owner{fail(w,403,errors.New("Туннель принадлежит другому аккаунту"));return};if e:=stopTunLocked(currentTun);e!=nil{fail(w,500,e);return}}
+  if tunAdapterUp(){fail(w,409,errors.New("Остался активный адаптер; требуется диагностика Windows"));return}
+  send(w,200,tunStateLocked(owner));return
+ }
+ if currentTun!=nil||gatewayProcess!=nil||tunAdapterUp(){fail(w,409,errors.New("Отключите действующий VPN или AI Space"));return}
+ if body.Action=="connect"{
+  for _,p:=range a.service.Status().Profiles{if p.Connected{fail(w,409,errors.New("Отключите активный профиль WireGuard"));return}}
+ }
+ root:=catalogOwnerRoot(a.service.Root,owner)
+ ctx,cancel:=context.WithTimeout(r.Context(),60*time.Second);defer cancel()
+ node,label,e:=resolveTunNode(ctx,root,body.SourceID,body.NodeID)
+ if e!=nil{fail(w,400,e);return}
+ e=startTunLocked(ctx,root,owner,body.NodeID,label,node,body.Action=="validate")
+ if e!=nil{fail(w,400,e);return}
+ if body.Action=="validate"{send(w,200,map[string]any{"valid":true,"active":false});return}
+ send(w,200,tunStateLocked(owner))
+}

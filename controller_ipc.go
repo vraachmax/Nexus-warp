@@ -36,6 +36,7 @@ func controllerDispatchScoped(a *api, request controllerRequest, owner string) c
  case "api/disconnect": handler=a.disconnect
  case "api/subscription-preview": handler=a.subscriptionPreview
  case "api/vpn-catalog": handler=a.vpnCatalog
+ case "api/vpn-tun": handler=a.vpnTun
  case "api/desktop-space":
   var action struct { Action string }
   if json.Unmarshal(request.Body,&action)!=nil { return controllerError(400,"Неверная операция") }

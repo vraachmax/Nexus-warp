@@ -148,7 +148,7 @@ public partial class MainWindow : Window
         chooseSpaceServer = !chooseSpaceServer;
         CatalogPanel.Visibility = ImportPanel.Visibility = chooseSpaceServer ? Visibility.Visible : Visibility.Collapsed;
     }
-    private async void VpnNavClick(object sender, RoutedEventArgs e) { ShowPage("vpn"); if (controller.IsAuthorized) await Run(RestoreVpnCatalog); }
+    private async void VpnNavClick(object sender, RoutedEventArgs e) { ShowPage("vpn"); if (controller.IsAuthorized) await Run(RefreshVpn); }
     private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void SettingsNavClick(object sender, RoutedEventArgs e) { ShowPage("settings"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void PreviewClick(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -159,6 +159,22 @@ public partial class MainWindow : Window
         foreach (var item in result.GetProperty("protocols").EnumerateObject()) protocols.Add(item.Name + ": " + item.Value);
         Notice.Text = "Формат: " + Str(result, "format") + " • " + string.Join(", ", protocols) + ". Это проверка импорта, не подключения.";
     });
+    private bool tunActive;
+    private string tunNodeId = "";
+    private async Task RefreshTunState()
+    {
+        var state = await Request("api/vpn-tun", HttpMethod.Post, new { action = "state" });
+        ApplyTunState(state);
+    }
+    private void ApplyTunState(JsonElement state)
+    {
+        tunActive = Bool(state,"active"); tunNodeId = Str(state,"nodeID");
+        if (tunActive) { VpnHeadline.Text = "TUN активен"; SelectedVpn.Text = Str(state,"label"); }
+        else if (Bool(state,"occupied")) VpnHeadline.Text = "VPN занят";
+        else if (Bool(state,"adapter")) VpnHeadline.Text = "Требуется диагностика";
+        var notice = Str(state,"notice"); if (notice.Length > 0) VpnStatus.Text = notice;
+        UpdatePowerAppearance();
+    }
     private async Task RefreshVpn()
     {
         var result = await Request("api/status", HttpMethod.Get);
@@ -176,7 +192,7 @@ public partial class MainWindow : Window
         var diag = Str(result, "diagnostic");
         LastActivity.Text = "Последняя проверка: " + DateTime.Now.ToString("HH:mm:ss") + " · " + VpnHeadline.Text;
         VpnStatus.Text = diag.Length > 0 ? "WireGuard недоступен или требует настройки. Проверьте установленный клиент." : "Интерфейсы проверены; активный интерфейс не гарантирует интернет.";
-        if (currentPage == "vpn") await RestoreVpnCatalog();
+        if (currentPage == "vpn") { await RestoreVpnCatalog(); await RefreshTunState(); }
     }
     private async void RefreshVpnClick(object sender, RoutedEventArgs e) => await Run(RefreshVpn);
     private async void ImportWireGuardClick(object sender, RoutedEventArgs e)
@@ -201,7 +217,19 @@ public partial class MainWindow : Window
     }
     private async void PowerClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
-        if (Nodes.SelectedItem is Node && VpnProfiles.SelectedItem is not VpnProfile) { Notice.Text = "Системное подключение этого сервера ещё не реализовано (этап 0.7 TUN)."; return; }
+        await RefreshTunState();
+        if (tunActive || tunNodeId.Length > 0) {
+            var stopped = await Request("api/vpn-tun", HttpMethod.Post, new { action = "disconnect", consent = true });
+            ApplyTunState(stopped); await RefreshVpn(); return;
+        }
+        if (Nodes.SelectedItem is Node node && VpnProfiles.SelectedItem is not VpnProfile)
+        {
+            if (catalogMode != "vpn") { Notice.Text = "Восстановите каталог VPN Hub."; return; }
+            if (!vpnSourcesByNode.TryGetValue(node.Id, out var sourceID)) { Notice.Text = "Обновите подписку."; return; }
+            if (MessageBox.Show("Запустить экспериментальный системный VPN через выбранный сервер? Закройте другие VPN и AI Space. При сбое возможен возврат обычной сети: Kill Switch ещё не подтверждён. Проверка узла отправит HTTPS-запрос к gstatic.com.", "NEXUS", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            var state = await Request("api/vpn-tun", HttpMethod.Post, new { action = "connect", sourceID, nodeID = node.Id, consent = true });
+            ApplyTunState(state); Notice.Text = Str(state,"notice"); return;
+        }
         if (VpnProfiles.SelectedItem is not VpnProfile profile) { await RefreshVpn(); if (VpnProfiles.Items.Count == 1) VpnProfiles.SelectedIndex = 0; }
         if (VpnProfiles.SelectedItem is VpnProfile selected) await ToggleVpn(!selected.Connected);
         else { VpnDetailsPanel.IsExpanded = true; Notice.Text = "Выберите профиль WireGuard в правой колонке."; }
@@ -209,7 +237,7 @@ public partial class MainWindow : Window
     private void UpdatePowerAppearance()
     {
         if (VpnPower is null || Nodes is null || VpnProfiles is null) return;
-        bool active = VpnProfiles.SelectedItem is VpnProfile profile && profile.Connected;
+        bool active = tunActive || (VpnProfiles.SelectedItem is VpnProfile profile && profile.Connected);
         bool available = catalogAvailable || Nodes.Items.Count > 0 || VpnProfiles.Items.Count > 0;
         VpnPower.Tag = active ? "active" : available ? "ready" : "idle";
         VpnPower.ToolTip = active ? "Интерфейс активен; интернет не проверен" : available ? "Профиль доступен; подключение не подтверждено" : "Добавьте подписку или профиль";
@@ -263,6 +291,7 @@ public partial class MainWindow : Window
     private async void DisconnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(false));
     private string catalogMode = "";
     private string vpnCatalogSelection = "";
+    private readonly System.Collections.Generic.Dictionary<string,string> vpnSourcesByNode = new();
     private JsonElement savedVpnSources;
     private bool applyingCatalog;
     private bool catalogAvailable;
@@ -273,10 +302,12 @@ public partial class MainWindow : Window
         try
         {
             catalogMode = "vpn";
+            vpnSourcesByNode.Clear();
             ServerSearch.Clear(); Nodes.Items.Clear();
             foreach (var n in r.GetProperty("nodes").EnumerateArray())
             {
                 var item = new Node(Str(n,"id"),Str(n,"label"));
+                vpnSourcesByNode[item.Id] = Str(n,"sourceID");
                 Nodes.Items.Add(item);
                 if (item.Id == selected) Nodes.SelectedItem = item;
             }

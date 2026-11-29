@@ -57,6 +57,7 @@ func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
    case svc.Stop,svc.Shutdown:
     changes<-svc.Status{State:svc.StopPending}
     logger.Print("controller stopping")
+    tunMu.Lock();if currentTun!=nil{_ = stopTunLocked(currentTun)};tunMu.Unlock()
     // Process exit closes the pipe and its job handles, terminating owned gateway processes.
     return false,0
    }
@@ -99,7 +100,7 @@ func serveControllerPipe(a *api,h windows.Handle,logger *log.Logger) error {
   req,err:=readControllerRequest(f)
   response:=controllerError(400,"Неверный запрос IPC")
   if err==nil {
-   if req.Path=="api/vpn-catalog" {owner,e:=pipeCatalogOwner(h);if e!=nil {response=controllerError(403,"Не удалось определить владельца каталога")} else {response=controllerDispatchScoped(a,req,owner)}} else {response=controllerDispatch(a,req)}
+   if req.Path=="api/vpn-catalog" || req.Path=="api/vpn-tun" {owner,e:=pipeCatalogOwner(h);if e!=nil {response=controllerError(403,"Не удалось определить владельца каталога")} else {response=controllerDispatchScoped(a,req,owner)}} else {response=controllerDispatch(a,req)}
   }
   // The response frame is drained before disconnect; keep the first handle
   // alive to prevent name squatting and a gap between consecutive clients.

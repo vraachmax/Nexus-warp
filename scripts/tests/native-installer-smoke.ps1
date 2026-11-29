@@ -32,6 +32,9 @@ try {
     $catalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$testLink;consent=$true}
     if ($catalog.status -ne 200 -or $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources.Count -ne 1) { throw 'Catalog import failed' }
     $catalogID = $catalog.body.sources[0].id
+    $tunCheck = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$catalogID;nodeID=$catalog.body.nodes[0].id;consent=$true}
+    if ($tunCheck.status -ne 200 -or !$tunCheck.body.valid -or $tunCheck.body.active) { throw "Packaged Mihomo TUN config validation failed: $($tunCheck.status)" }
+    Write-Host "PASS: packaged Mihomo parses generated TUN config without activating network"
     $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
     if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
     $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}

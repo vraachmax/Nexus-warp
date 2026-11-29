@@ -329,6 +329,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer desktopLock.Unlock()
+	if body.Action=="open" && tunOccupied(){fail(w,409,errors.New("Сначала отключите системный TUN"));return}
 	vmRoot := filepath.Join(a.service.Root, "desktop-vm")
 	exitPin := filepath.Join(vmRoot, "exit-ip")
 	if body.Action == "state" {

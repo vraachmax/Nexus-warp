@@ -30,11 +30,16 @@
   "release": "native-preview-f472f705b828",
   "locked_xaml_git_blobs": {
     "native/App.xaml": "a7d4f1bccb5b7efea9c4923acc32bbf6b06feeb3",
-    "native/MainWindow.xaml": "2cb9389944d7c0cf191e165a11061029ea1e6d27"
+    "native/MainWindow.xaml": "7ac42e287c5f447e8889bc4c4a5204d1dbc0c93b"
   },
   "authorized_correction": {
     "date": "2026-11-30",
     "scope": "settings icon, circular power, subscription field and arrows, window glyphs",
     "parent": "bc4ae88e0e122c71331070654276ccb07ebc4580"
+  },
+  "functional_text_update": {
+    "date": "2026-11-30",
+    "scope": "replace obsolete TUN unavailable text only; no style or geometry changes",
+    "parent": "b0de3905784f1ca78775a5bd699a4d9e86839250"
   }
 }
