@@ -61,3 +61,17 @@ func TestProviderDeviceIdentity(t *testing.T) {
 		t.Fatal("counted device registration notice as a node")
 	}
 }
+
+func TestDeviceLimitResponse(t *testing.T) {
+	raw := "vless://test@127.0.0.1:443?security=none#❌ Достигнут лимит устройств (4/4)"
+	_, err := PreviewSubscription(base64.StdEncoding.EncodeToString([]byte(raw)))
+	if err == nil || !strings.Contains(err.Error(), "лимит устройств") {
+		t.Fatalf("unexpected result: %v", err)
+	}
+}
+func TestMixedSubscription(t *testing.T) {
+	nodes, err := PreviewSubscription("\ufeffmetadata\nvless://demo@example.org:443?security=tls\nother://unsupported")
+	if err != nil || nodes["vless"] != 1 {
+		t.Fatal(nodes, err)
+	}
+}

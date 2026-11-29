@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -82,7 +83,16 @@ func fetchSubscription(ctx context.Context, link, deviceRoot string) (string, er
 			}
 			// Dial the validated IP, never resolve the hostname a second time.
 			dialer := net.Dialer{Timeout: 5 * time.Second}
-			return dialer.DialContext(ctx, "tcp", net.JoinHostPort(addresses[0].String(), port))
+			for _, ip := range addresses {
+				conn, dialErr := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+				if dialErr == nil {
+					return conn, nil
+				}
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+			}
+			return nil, ErrSubscription
 		},
 	}
 	defer transport.CloseIdleConnections()
@@ -101,15 +111,18 @@ func fetchSubscription(ctx context.Context, link, deviceRoot string) (string, er
 	req.Header.Set("User-Agent", "NEXUS-Subscription-Preview/0.6")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", ErrSubscription
+		return "", errors.New("Не удалось установить HTTPS-соединение с провайдером подписки")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", ErrSubscription
+		return "", fmt.Errorf("Провайдер подписки вернул HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscription+1))
-	if err != nil || len(body) > maxSubscription {
-		return "", ErrSubscription
+	if err != nil {
+		return "", errors.New("Не удалось дочитать ответ провайдера")
+	}
+	if len(body) > maxSubscription {
+		return "", errors.New("Ответ провайдера превышает 1 МиБ")
 	}
 	return string(body), nil
 }
@@ -118,7 +131,7 @@ func subscriptionLines(body string) ([]string, error) {
 	if len(body) > maxSubscription {
 		return nil, ErrSubscription
 	}
-	body = strings.TrimSpace(body)
+	body = strings.TrimPrefix(strings.TrimSpace(body), "\ufeff")
 	if !strings.Contains(body, "://") {
 		var decoded []byte
 		var err error
@@ -129,9 +142,9 @@ func subscriptionLines(body string) ([]string, error) {
 			}
 		}
 		if err != nil {
-			return nil, ErrSubscription
+			return nil, errors.New("Провайдер ответил, но в ответе нет списка ссылок на серверы. Проверьте ссылку экспорта подписки.")
 		}
-		body = string(decoded)
+		body = strings.TrimPrefix(string(decoded), "\ufeff")
 	}
 	var lines []string
 	total := 0
@@ -140,24 +153,30 @@ func subscriptionLines(body string) ([]string, error) {
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		d, err := InspectLink(line)
-		if err != nil || d.Kind != "single-node" {
+		if total >= 1000 {
 			return nil, ErrSubscription
-		}
-		u, _ := url.Parse(line)
-		if u != nil && strings.Contains(strings.ToLower(u.Fragment), "hwid") {
-			if addr, err := netip.ParseAddr(u.Hostname()); err == nil && !PublicAddress(addr) {
-				return nil, ErrDeviceRequired
-			}
 		}
 		total++
-		if total > 1000 {
-			return nil, ErrSubscription
+		d, err := InspectLink(line)
+		if err != nil || d.Kind != "single-node" {
+			continue
+		}
+		u, _ := url.Parse(line)
+		if u != nil {
+			if addr, err := netip.ParseAddr(u.Hostname()); err == nil && !PublicAddress(addr) {
+				label := strings.ToLower(u.Fragment)
+				if strings.Contains(label, "лимит устройств") || strings.Contains(label, "device limit") {
+					return nil, errors.New("Достигнут лимит устройств у провайдера. Освободите место в кабинете подписки или используйте уже привязанную установку Nexus.")
+				}
+				if strings.Contains(label, "hwid") {
+					return nil, ErrDeviceRequired
+				}
+			}
 		}
 		lines = append(lines, line)
 	}
-	if total == 0 {
-		return nil, ErrSubscription
+	if len(lines) == 0 {
+		return nil, errors.New("В ответе провайдера нет поддерживаемых ссылок на серверы")
 	}
 	return lines, nil
 }
