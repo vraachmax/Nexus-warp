@@ -79,8 +79,9 @@ public partial class MainWindow : Window
     private void ShowPage(string page)
     {
         currentPage = page;
-        MainColumn.Width = new GridLength(page == "settings" ? 57 : 65.6, GridUnitType.Star);
-        SideColumn.Width = new GridLength(page == "settings" ? 43 : 34.4, GridUnitType.Star);
+        PageHeader.Margin = new Thickness(16, page == "vpn" ? 12 : page == "space" ? 3 : 0, 0, page == "settings" ? 23 : 29);
+        MainColumn.Width = new GridLength(page == "settings" ? 57 : page == "space" ? 67.2 : 65.6, GridUnitType.Star);
+        SideColumn.Width = new GridLength(page == "settings" ? 43 : page == "space" ? 32.8 : 34.4, GridUnitType.Star);
         PageTitle.Text = page == "vpn" ? "VPN Hub" : page == "space" ? "AI Space" : "Настройки";
         chooseSpaceServer = false;
         CatalogPanel.Visibility = ImportPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
@@ -239,7 +240,7 @@ public partial class MainWindow : Window
             if (Nodes.SelectedItem is not Node) { chooseSpaceServer = true; CatalogPanel.Visibility = ImportPanel.Visibility = Visibility.Visible; Notice.Text = "Выберите сервер и повторите запуск."; return; }
             chosen = (Node)Nodes.SelectedItem;
         }
-        if (!prepared && !File.Exists(ImagePath.Text)) { Notice.Text = "Для первого запуска выберите официальный образ Windows ISO или подготовленный VHDX."; return; }
+        if (!prepared && !File.Exists(ImagePath.Text)) { ImageOptions.IsExpanded = true; Notice.Text = "Для первого запуска выберите официальный образ Windows ISO или подготовленный VHDX."; return; }
         if (MessageBox.Show("Запустить пространство через " + chosen.Label + "?", "NEXUS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         Notice.Text = "Готовим виртуальную машину и локальный шлюз…";
         var result = await Api(new { action = "open", nodeID = chosen.Id, previousID = previousId, link = Link.Password.Trim(), image = ImagePath.Text, remember = Remember.IsChecked == true, deviceID = DeviceRegistration.IsChecked == true, consent = true });
@@ -274,6 +275,18 @@ public partial class MainWindow : Window
             using (var file = File.Create(Path.Combine(directory, page + "-fit.png"))) fitEncoder.Save(file);
         }
     }
+    private void TitleDrag(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (e.ClickCount == 2) { MaximizeClick(sender, e); return; }
+        if (e.LeftButton == System.Windows.Input.MouseButtonState.Pressed && WindowState == WindowState.Normal) DragMove();
+    }
+    private void MinimizeClick(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+    private void MaximizeClick(object sender, RoutedEventArgs e)
+    {
+        if (WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+    private void CloseClick(object sender, RoutedEventArgs e) => Close();
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (busy) { e.Cancel = true; return; }
