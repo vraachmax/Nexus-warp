@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 	"nexus-connect/internal/vpnhub"
+	"nexus-connect/internal/nexuscrypt"
 )
 
 // Both modes use the same canonical parser and IDs. Import never starts
@@ -20,16 +21,18 @@ func loadNodeCatalog(ctx context.Context, root, link string, deviceID bool) (str
 	normalized, err := vpnhub.NormalizeImport(link)
 	if err != nil { return "", nil, nil, 0, err }
 	if vpnhub.IsHappEncrypted(normalized) { return "", nil, nil, 0, vpnhub.ErrEncryptedHapp }
-	descriptor, err := vpnhub.InspectLink(normalized)
+	resolved := normalized
+	if nexuscrypt.IsLink(normalized) { resolved, err = openCryptSubscription(root,normalized); if err!=nil{return "",nil,nil,0,err} }
+	descriptor, err := vpnhub.InspectLink(resolved)
 	if err != nil { return "", nil, nil, 0, err }
-	lines := []string{normalized}
+	lines := []string{resolved}
  skippedFormat := 0
 	if descriptor.Kind == "subscription" {
 		if deviceID {
-			ctx, err = vpnhub.WithDeviceRegistration(ctx, root, normalized)
+			ctx, err = vpnhub.WithDeviceRegistration(ctx, root, resolved)
 			if err != nil { return "", nil, nil, 0, err }
 		}
-		lines, skippedFormat, err = vpnhub.CatalogSubscriptionNodes(ctx, normalized)
+		lines, skippedFormat, err = vpnhub.CatalogSubscriptionNodes(ctx, resolved)
 		if err != nil { return "", nil, nil, 0, err }
 	}
 	nodes, choices, skipped := catalogNodes(lines)
@@ -76,6 +79,8 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
  case "import":
   if !body.Consent || strings.TrimSpace(body.Link)=="" {fail(w,400,errors.New("Подтвердите импорт и введите ссылку"));return}
  case "list":
+ case "crypt-key":
+  if !body.Consent {fail(w,403,errors.New("Подтвердите создание ключа устройства"));return}
  case "refresh":
   if !body.Consent || body.SourceID=="" {fail(w,400,errors.New("Выберите подписку для обновления"));return}
  case "remove":
@@ -85,6 +90,7 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
  owner,_:=r.Context().Value(catalogOwnerKey{}).(string)
  if owner=="" || a.service==nil {fail(w,403,errors.New("Каталог доступен только через авторизованную службу Windows"));return}
  root:=catalogOwnerRoot(a.service.Root,owner)
+ if body.Action=="crypt-key"{key,e:=cryptPublicKey(root);if e!=nil{fail(w,500,e);return};send(w,200,map[string]string{"publicKey":key,"format":"nexus://crypt1/"});return}
  catalogMutex.Lock()
  defer catalogMutex.Unlock()
  store:=newCatalogStore(root)

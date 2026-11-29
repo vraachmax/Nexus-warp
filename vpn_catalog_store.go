@@ -109,7 +109,7 @@ func (d savedCatalog)public()map[string]any{
  for _,s:=range d.Sources{
   // Host and scheme only, never the credential-bearing URL.
   label:="VPN-подписка"
-  if u,e:=url.Parse(s.Link);e==nil && u.Scheme=="https"{label=u.Hostname()}
+  if u,e:=url.Parse(s.Link);e==nil && u.Scheme=="https"{label=u.Hostname()}else if e==nil&&u.Scheme=="nexus"{label="NEXUS Crypt"}
   sources=append(sources,map[string]any{"id":s.ID,"label":label,"count":len(s.Rows),"updated":s.Updated,"deviceID":s.DeviceID})
   skipped+=s.Skipped
   for _,r:=range s.Rows{

@@ -346,7 +346,13 @@ public partial class MainWindow : Window
     private void SetupCatalogMenu()
     {
         var menu = new System.Windows.Controls.ContextMenu();
-        if (savedVpnSources.ValueKind != JsonValueKind.Array) return;
+        var crypt = new System.Windows.Controls.MenuItem { Header = "NEXUS Crypt — копировать публичный ключ" };
+        crypt.Click += async (_,_) => await Run(async () => {
+            var r = await Request("api/vpn-catalog", HttpMethod.Post, new { action = "crypt-key", consent = true });
+            Clipboard.SetText(Str(r,"publicKey")); Notice.Text = "Публичный ключ NEXUS Crypt скопирован. Передайте его провайдеру.";
+        });
+        menu.Items.Add(crypt);
+        if (savedVpnSources.ValueKind != JsonValueKind.Array) { Nodes.ContextMenu = menu; return; }
         foreach (var source in savedVpnSources.EnumerateArray())
         {
             string id = Str(source,"id"), label = Str(source,"label");
