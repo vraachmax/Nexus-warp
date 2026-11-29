@@ -21,7 +21,7 @@ public partial class MainWindow : Window
     private bool busy, prepared, hyperv, admin, ready;
     private string currentPage = "vpn";
     private string spaceStatus = "Состояние пространства не проверено";
-    private sealed record VpnProfile(string Name, string Label);
+    private sealed record VpnProfile(string Name, string Label, bool Connected);
     private sealed record Node(string Id, string Label);
     public MainWindow() => InitializeComponent();
 
@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         ShowPage("vpn");
+        try { using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"); AutoStart.IsChecked = key?.GetValue("NEXUS") is string; } catch { AutoStart.IsEnabled = false; }
         HostState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба NEXUS запущена" : "Служба NEXUS не запущена. Проверьте установку.";
         Notice.Text = "При первом импорте или подключении Windows запросит разрешение.";
         Controls.IsEnabled = true;
@@ -62,6 +63,13 @@ public partial class MainWindow : Window
         var state = await Api(new { action = "state" });
         prepared = Bool(state, "prepared");
         spaceStatus = (prepared ? "Диск сохранён" : "Первый запуск") + " • " + (Bool(state, "connected") ? "Шлюз запущен (гостевой интернет не проверен)" : "Шлюз остановлен");
+        SpaceHeadline.Text = prepared ? "Диск подготовлен" : "Первый запуск";
+        HypervState.Text = hyperv ? "Компонент доступен" : "Требует подготовки";
+        GatewayState.Text = Bool(state, "connected") ? "Запущен, интернет не проверен" : "Остановлен";
+        DiskMetric.Text = prepared ? "Сохранён" : "Не создан";
+        DiskState.Text = prepared ? "Постоянный диск существует" : "Требуется создание";
+        SessionState.Text = Bool(state, "saved") ? "Есть сохранённая подписка" : "Сохранённая подписка отсутствует";
+        DiagnosticState.Text = HostState.Text;
         if (currentPage == "space") WorkspaceState.Text = spaceStatus;
         if (Bool(state, "saved") && Nodes.Items.Count == 0) SavedHint.Text = "Есть сохранённая подписка. Нажмите «Загрузить серверы», чтобы восстановить выбор.";
         var notice = Str(state, "notice"); if (notice.Length > 0) Notice.Text = notice;
@@ -70,7 +78,10 @@ public partial class MainWindow : Window
     {
         currentPage = page;
         PageTitle.Text = page == "vpn" ? "VPN Hub" : page == "space" ? "AI Space" : "Настройки";
-        CatalogPanel.Visibility = page == "settings" ? Visibility.Collapsed : Visibility.Visible;
+        CatalogPanel.Visibility = ImportPanel.Visibility = page == "settings" ? Visibility.Collapsed : Visibility.Visible;
+        VpnDetailsPanel.Visibility = ActivityPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
+        AppsPanel.Visibility = SessionPanel.Visibility = page == "space" ? Visibility.Visible : Visibility.Collapsed;
+        DiagnosticsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
         VpnPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
         PreparationPanel.Visibility = SpacePanel.Visibility = page == "space" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
@@ -98,13 +109,14 @@ public partial class MainWindow : Window
         VpnProfiles.Items.Clear();
         foreach (var p in result.GetProperty("profiles").EnumerateArray())
         {
-            var item = new VpnProfile(Str(p, "name"), Str(p, "name") + " • " + (Bool(p, "connected") ? "интерфейс активен" : "отключён") + " • handshake: " + Str(p, "handshakeState"));
+            var item = new VpnProfile(Str(p, "name"), Str(p, "name") + " • " + (Bool(p, "connected") ? "интерфейс активен" : "отключён") + " • handshake: " + Str(p, "handshakeState"), Bool(p, "connected"));
             VpnProfiles.Items.Add(item);
             if (item.Name == selected) VpnProfiles.SelectedItem = item;
         }
         VpnHeadline.Text = "Подключение не проверено";
         foreach (var p in result.GetProperty("profiles").EnumerateArray()) if (Bool(p, "connected")) { VpnHeadline.Text = "Интерфейс активен"; break; }
         var diag = Str(result, "diagnostic");
+        LastActivity.Text = "Последняя проверка: " + DateTime.Now.ToString("HH:mm:ss") + " · " + VpnHeadline.Text;
         VpnStatus.Text = diag.Length > 0 ? "WireGuard недоступен или требует настройки. Проверьте установленный клиент." : "Интерфейсы проверены; активный интерфейс не гарантирует интернет.";
     }
     private async void RefreshVpnClick(object sender, RoutedEventArgs e) => await Run(RefreshVpn);
@@ -127,11 +139,42 @@ public partial class MainWindow : Window
         Notice.Text = "Команда выполнена. Проверяем интерфейс.";
         await RefreshVpn();
     }
+    private async void PowerClick(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        if (VpnProfiles.SelectedItem is not VpnProfile profile) { await RefreshVpn(); if (VpnProfiles.Items.Count == 1) VpnProfiles.SelectedIndex = 0; }
+        if (VpnProfiles.SelectedItem is VpnProfile selected) await ToggleVpn(!selected.Connected);
+        else Notice.Text = "Выберите профиль WireGuard в правой колонке.";
+    });
+    private void VpnSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (SelectedVpn is not null) SelectedVpn.Text = VpnProfiles.SelectedItem is VpnProfile p ? p.Name : "Выберите WireGuard";
+    }
+    private void NodeSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+    {
+        if (SelectedSpace is not null) SelectedSpace.Text = Nodes.SelectedItem is Node n ? n.Label : "Сервер не выбран";
+    }
+    private void SearchChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
+    {
+        if (Nodes is null) return;
+        string query = ServerSearch.Text.Trim();
+        Nodes.Items.Filter = item => item is Node n && n.Label.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+    private void AutoStartClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
+            if (AutoStart.IsChecked == true) key.SetValue("NEXUS", "\"" + Environment.ProcessPath + "\"");
+            else key.DeleteValue("NEXUS", false);
+            Notice.Text = "Настройка автозапуска сохранена.";
+        }
+        catch { AutoStart.IsChecked = AutoStart.IsChecked != true; Notice.Text = "Не удалось изменить автозапуск."; }
+    }
     private async void ConnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(true));
     private async void DisconnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(false));
     private async Task LoadNodes()
     {
-        Nodes.Items.Clear(); NodeCount.Text = "0"; SavedHint.Text = "Загрузка списка серверов…";
+        ServerSearch.Clear(); Nodes.Items.Clear(); NodeCount.Text = "0"; SavedHint.Text = "Загрузка списка серверов…";
         var r = await Api(new { action = "nodes", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
         previousId = Str(r, "saved");
         Nodes.Items.Clear();
