@@ -57,17 +57,3 @@ func nodeLatency(ctx context.Context, node map[string]any) (int64, error) {
 	}
 	return 0, unavailable
 }
-
-func verifyWindowsRoute(parent context.Context) error {
-	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
-	defer cancel()
-	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", `$ErrorActionPreference='Stop'
- $adapter=Get-NetAdapter -Name NexusVPN
- $route=Find-NetRoute -RemoteIPAddress 1.1.1.1 | Where-Object { $_.PSObject.Properties['DestinationPrefix'] }
- if (!$route -or $route.InterfaceIndex -ne $adapter.ifIndex -or $adapter.Status -ne 'Up') {exit 1}`)
-	if cmd.Run() != nil {
-		return errors.New("Windows не подтвердила маршрут через NexusVPN. Запустите Nexus от администратора и проверьте конфликт с другим VPN.")
-	}
-	return nil
-}

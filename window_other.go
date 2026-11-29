@@ -19,3 +19,6 @@ func protectLink(data []byte, decrypt bool) ([]byte, error) {
 }
 
 func configureConsole(cmd *exec.Cmd) {}
+
+func backgroundCommand(cmd *exec.Cmd) {}
+func networkAdmin() bool              { return false }

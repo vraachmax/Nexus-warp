@@ -17,6 +17,12 @@ jobs:
           go-version-file: go.mod
       - name: Test Windows credential storage and controller
         run: go test -v .
+      - name: Verify packaged Windows tunnel adapter and proxy
+        shell: powershell
+        run: |
+          Expand-Archive downloads/NEXUS-Windows-VPN-AI-x64.zip "$env:RUNNER_TEMP/nexus-tun"
+          $env:NEXUS_TEST_CORE = "$env:RUNNER_TEMP/nexus-tun/mihomo.exe"
+          go test -count=1 -v -run TestPackagedWindowsAdapter .
       - name: Validate guest scripts, Windows preflight and account scope
         shell: powershell
         run: |

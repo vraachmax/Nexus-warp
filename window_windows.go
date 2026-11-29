@@ -90,3 +90,8 @@ func protectLink(data []byte, decrypt bool) ([]byte, error) {
 func configureConsole(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 }
+
+func backgroundCommand(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+}
+func networkAdmin() bool { return windows.GetCurrentProcessToken().IsElevated() }
