@@ -185,6 +185,7 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 	if check.Run() != nil {
 		return errors.New("Сетевой движок отклонил профиль")
 	}
+	reattachGuest := guestListener != nil
 	if gatewayProcess != nil {
 		_ = gatewayProcess.Process.Kill()
 		<-gatewayDone
@@ -274,7 +275,7 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 			hostVPN = gatewayOnly
 			gatewayNotice = ""
 			activeUpstream = upstream
-			if !gatewayOnly {
+			if !gatewayOnly || reattachGuest {
 				if e := attachGuest(); e != nil {
 					_ = cmd.Process.Kill()
 					return e

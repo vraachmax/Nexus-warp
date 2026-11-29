@@ -1,53 +1,40 @@
-:root{color-scheme:dark;font:16px/1.55 "Segoe UI",system-ui,sans-serif;color:#eef2f5;background:#101419}
+:root{color-scheme:dark;font:15px/1.5 "Segoe UI",system-ui,sans-serif;background:#101a24;color:#f1f6fa}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top right,#1e3031,transparent 58%)}
-header{height:72px;border-bottom:1px solid #31383e;display:flex;align-items:center;gap:24px;padding:0 clamp(20px,6vw,80px);color:#aab9bc;font-size:14px}
-.brand{color:#e4f7eb;font-weight:750;letter-spacing:.16em}
-main{max-width:750px;margin:clamp(28px,8vh,80px) auto;padding:0 20px 32px}
-h1{font-size:clamp(32px,5vw,50px);line-height:1.12;letter-spacing:-.055em;margin:0}
-.intro p,.muted{color:#b6c4c6}
-#spaceState{font-size:14px;border-left:3px solid #839398;padding-left:10px;margin:20px 0}
-#spaceState[data-connected=true]{border-color:#a1e8bb}
-.workspace-card,.advanced{background:#1b2228;border:1px solid #394449;border-radius:18px;padding:clamp(18px,4vw,32px)}
-.advanced{margin-top:16px;padding-block:14px}
-form{display:grid;gap:12px}h2{font-size:21px;margin:0 0 12px}p{margin:.6em 0}
+body{margin:0;display:grid;grid-template-columns:218px minmax(0,1fr);min-height:100vh}
+header{background:#101923;border-right:1px solid #2e3b47;padding:32px 16px}
+.brand{display:flex;align-items:center;gap:12px;margin:0 12px 44px;font-weight:700;font-size:24px;letter-spacing:-1px}
+.brand b{width:36px;height:36px;display:grid;place-items:center;border-radius:11px;background:#92dfc9;color:#132c29;font-style:italic}
+nav{display:grid;gap:6px}
+button,input,select{font:inherit}
+button{border:1px solid #415462;background:#243542;color:#e7f1f5;border-radius:10px;padding:10px 17px;cursor:pointer;font-weight:570}
+button:hover{background:#314757}
+nav button{display:flex;align-items:center;gap:12px;text-align:left;background:none;color:#aebdc8;border:0;padding:12px}
+nav button[aria-current=page]{background:#233d42;color:#a4efda}
+nav svg{width:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+main{width:min(100%,1000px);margin:0 auto;padding:clamp(20px,4vw,48px);min-width:0}
+#spaceState{display:flex;align-items:center;gap:9px;color:#bdcbd5;font-size:14px;margin:0 0 18px}
+#spaceState:before{content:"";width:9px;height:9px;border-radius:50%;background:#8699a7}
+#spaceState[data-connected=true]:before{background:#89e2bc}
+.workspace-card{overflow:hidden;border:1px solid #31424e;border-radius:20px;background:#192731;box-shadow:0 16px 48px #080e142b}
+.scene{padding:32px;min-height:165px;display:flex;flex-direction:column;justify-content:flex-end;background:linear-gradient(90deg,#101d2aeb,#14253688 64%,#13233340),url('/alpine.jpg') center 47%/cover}
+h1{font-size:clamp(30px,4vw,46px);letter-spacing:-.045em;line-height:1.12;margin:0}
+.scene p{color:#e3ebf0;margin:8px 0 0}
+.controls,#diag,#settings{padding:clamp(20px,3vw,32px)}
+.controls>p:first-child{margin-top:0}
 label{display:block;font-weight:600}
-input,select,button{font:inherit}
-input:not([type=checkbox]),select{display:block;width:100%;margin-top:8px;padding:14px 16px;border-radius:9px;border:1px solid #546168;background:#10171c;color:inherit}
-.check-label{font-weight:400;margin:12px 0}
-.muted,details p{font-size:14px}
-button{cursor:pointer;border-radius:10px;padding:10px 16px;border:1px solid #47545a;background:#283137;color:inherit}
-button.primary{background:#b9f2cc;color:#12251c;border:0;padding:14px;font-weight:680}
-button:disabled{opacity:.55;cursor:wait}
-summary{cursor:pointer;font-weight:550;padding:6px 0}
-.workspace-settings{border-top:1px solid #3a454b;padding-top:12px}
-details button{margin:5px 4px 5px 0}
-#desktopProgress:not(:empty){padding:12px 16px;border-radius:8px;background:#2c383d;overflow-wrap:anywhere}
-:focus-visible{outline:3px solid #9adebc;outline-offset:3px}
+input:not([type=checkbox]),select{display:block;margin:8px 0 16px;width:100%;min-width:0;border:1px solid #506571;border-radius:10px;background:#11202a;color:inherit;padding:12px 15px}
+button.primary{background:#98e1ca;color:#112c25;border-color:transparent;padding:12px 24px}
+button.primary:hover{background:#b0eedb}
+.muted,#savedLinkHint,details p{font-size:14px;color:#b5c5d0}
+#manualServer{margin-top:4px}
+#aiNodeLabel,details{margin-top:18px;padding-top:14px;border-top:1px solid #354650}
+h2{font-size:21px;margin:24px 0 8px}
+summary{cursor:pointer;font-weight:620}
+.check-label{font-weight:450;margin:12px 0}
+details button,#settings button{margin:5px 3px 4px 0}
+#desktopProgress:not(:empty){border-left:3px solid #8dadc3;border-radius:6px;background:#20313f;padding:12px 16px;overflow-wrap:anywhere}
+#desktopProgress[data-kind=error]{border-color:#edaf90;color:#ffdbc9;background:#352d2c}
+:focus-visible{outline:3px solid #a0ddcd;outline-offset:3px}
+button:disabled{opacity:.6;cursor:wait}
 [hidden],p:empty{display:none!important}
-
-/* High-contrast profile card, with one accent reserved for the main action. */
-:root{color-scheme:light;color:#20211e;background:#f3f2ed}
-body{background:#f3f2ed}
-header{background:#20211e;border:0;color:#e2e2d9}
-.brand{color:white;letter-spacing:.08em;font-style:italic}
-h1{font-weight:800}
-.intro p,.muted{color:#50554e}
-.workspace-card,.advanced{background:#fbfaf6;border:1px solid #44463f;border-radius:12px}
-#spaceState{display:inline-block;background:#e7e6de;border:0;border-radius:4px;padding:5px 12px;margin:3px 0 20px;font-weight:600}
-#spaceState[data-connected=true]{background:#ceefbc;color:#203d16}
-input:not([type=checkbox]),select{background:white;border-color:#797c73;color:#20211e}
-button{background:#f0efe8;border-color:#92958a}
-button.primary{background:#ff783f;color:#151612;font-weight:750}
-button.primary:hover{background:#ff8957}
-.workspace-settings{border-color:#cccfc4}
-#desktopProgress:not(:empty){background:#eeece1}
-:focus-visible{outline-color:#975329}
-header{height:auto;min-height:72px;flex-wrap:wrap;padding-block:12px}
-nav{display:flex;gap:4px;flex-wrap:wrap}
-nav button{background:transparent;color:#e2e2d9;border:0;font-size:15px}
-nav button[aria-current=page]{background:#f3f2ed;color:#20211e}
-.workspace-card h1{margin-bottom:18px}
-.workspace-card h2{margin-top:22px}
-.workspace-card button{margin-top:12px}
-#aiNodeLabel{margin-top:14px}
+@media(max-width:760px){body{display:block}header{padding:12px 14px}.brand{margin:0 0 12px;font-size:20px}.brand b{width:28px;height:28px}nav{display:flex;flex-wrap:wrap;gap:2px}nav button{padding:8px;font-size:13px}nav svg{width:16px}.scene{min-height:138px;padding:22px}}

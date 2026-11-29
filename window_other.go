@@ -22,3 +22,5 @@ func configureConsole(cmd *exec.Cmd) {}
 
 func backgroundCommand(cmd *exec.Cmd) {}
 func networkAdmin() bool              { return false }
+
+func elevateDesktopLaunch() (bool, error) { return false, nil }

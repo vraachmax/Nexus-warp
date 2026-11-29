@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -95,3 +96,20 @@ func backgroundCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
 }
 func networkAdmin() bool { return windows.GetCurrentProcessToken().IsElevated() }
+
+// A normal Explorer launch needs elevation for both Wintun and Hyper-V.
+func elevateDesktopLaunch() (bool, error) {
+	if len(os.Args) != 1 || networkAdmin() {
+		return false, nil
+	}
+	path, err := os.Executable()
+	if err != nil {
+		return false, err
+	}
+	target, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false, err
+	}
+	verb, _ := windows.UTF16PtrFromString("runas")
+	return true, windows.ShellExecute(0, verb, target, nil, nil, 1)
+}

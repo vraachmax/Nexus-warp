@@ -53,8 +53,10 @@ function operation(action, extra = {}) {
 }
 async function run(message, task) {
   const progress = $('#desktopProgress');
+  progress.dataset.kind = 'busy';
   progress.textContent = message;
-  try { await task(progress); } catch(error) { progress.textContent = error.message; }
+  try { await task(progress); progress.dataset.kind = 'done'; }
+  catch(error) { progress.dataset.kind = 'error'; progress.textContent = error.message; }
 }
 $('#manualServer').addEventListener('click', () => run('Получаем серверы…', async p => {
   await selectAiNode($('#persistentForm'));
@@ -78,7 +80,16 @@ $('#persistentForm').addEventListener('submit',async event => {
   setBusy(form,false);
 });
 $('#openAI').addEventListener('click',() => run('Открываем рабочий стол…', async p => {
+  const form = $('#persistentForm');
+  const state = await request('/api/desktop-space','POST',{action:'state'});
+  if (state.prepared === false && !form.elements.image.value.trim()) {
+    p.textContent = 'Выберите установочный ISO Windows или загрузочный VHDX…';
+    const result = await request('/api/desktop-space','POST',{action:'pick-image'});
+    if (!result.path) {p.textContent='Запуск отменён. Образ Windows не выбран.';return;}
+    form.elements.image.value=result.path;
+  }
   const r = await operation('open'); p.textContent=r.message;
+  await showSpaceState();
 }));
 $('#probe').addEventListener('click',() => run('Проверяем выход через VPN…',async p => {
   const r = await request('/api/desktop-space','POST',{action:'probe', consent:true});
@@ -124,13 +135,14 @@ async function showSpaceState() {
   try {
     const s = await request('/api/desktop-space','POST',{action:'state'});
     $('#savedLinkHint').hidden = !s.saved;
-    $('#stopGateway').hidden = !s.connected;
+    $('#stopGateway').hidden = !(s.gateway || s.connected);
+    $('#guestState').textContent = s.prepared ? 'Рабочий диск готов к запуску.' : 'Первый запуск: потребуется установочный ISO Windows или загрузочный VHDX.';
     if (!showedDesktopSetup && s.prepared === false) {
       $('#desktopSetup').open = true;
       showedDesktopSetup = true;
     }
     $('#spaceState').dataset.connected = String(s.connected);
-    $('#spaceState').textContent = [s.notice || (s.connected ? 'VPN подключён' : 'VPN отключён'),
+    $('#spaceState').textContent = [s.notice || (s.connected ? 'VPN подключён' : s.gateway ? 'Подключено только AI-пространство' : 'VPN отключён'),
       s.saved ? 'Подписка сохранена' : '', s.ip ? 'Закреплён IP ' + s.ip : ''].filter(Boolean).join(' · ');
    } catch (error) {
     if (!error.message.includes('Операция уже выполняется')) $('#spaceState').textContent = error.message;

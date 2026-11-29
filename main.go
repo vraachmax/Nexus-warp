@@ -36,6 +36,14 @@ type api struct {
 }
 
 func main() {
+	elevated, launchErr := elevateDesktopLaunch()
+	if launchErr != nil {
+		showStartupError("Для запуска VPN и Hyper-V разрешите запрос Windows на права администратора.")
+		return
+	}
+	if elevated {
+		return
+	}
 	root, err := os.UserConfigDir()
 	if err != nil {
 		log.Fatal(err)
