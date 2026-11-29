@@ -110,6 +110,7 @@ func stopTunLocked(s *tunSession)error{
  if !waitTunDown()||checkNoTunRoutes()!=nil{recoveryPending=true;tunNotice="Остались маршруты или адаптер NEXUS; требуется диагностика Windows";return errors.New(tunNotice)}
  if e:=clearTunJournal(recoveryRoot);e!=nil{recoveryPending=true;return e}
  recoveryPending=false
+ recoveryNotice=""
  tunNotice="Туннель остановлен; обычная сеть может быть доступна"
  if !graceful{tunNotice="Движок принудительно остановлен. Проверьте маршруты и DNS Windows."}
  return nil

@@ -173,7 +173,7 @@ public partial class MainWindow : Window
         foreach (var item in result.GetProperty("protocols").EnumerateObject()) protocols.Add(item.Name + ": " + item.Value);
         Notice.Text = "Формат: " + Str(result, "format") + " • " + string.Join(", ", protocols) + ". Это проверка импорта, не подключения.";
     });
-    private bool tunActive;
+    private bool tunActive, tunRecoveryPending;
     private string tunNodeId = "";
     private async Task RefreshTunState()
     {
@@ -183,10 +183,10 @@ public partial class MainWindow : Window
     private void ApplyTunState(JsonElement state)
     {
         bool wasTun = tunActive || tunNodeId.Length > 0;
-        tunActive = Bool(state,"active"); tunNodeId = Str(state,"nodeID");
+        tunActive = Bool(state,"active"); tunNodeId = Str(state,"nodeID"); tunRecoveryPending = Bool(state,"recoveryPending");
         if (tunActive) { VpnHeadline.Text = Str(state,"engine") == "xray" ? "Xray TUN активен" : "Mihomo TUN активен"; SelectedVpn.Text = Str(state,"label"); }
         else if (Bool(state,"occupied")) VpnHeadline.Text = "VPN занят";
-        else if (Bool(state,"adapter")) VpnHeadline.Text = "Требуется диагностика";
+        else if (tunRecoveryPending || Bool(state,"adapter")) VpnHeadline.Text = "Требуется восстановление";
         else if (wasTun) VpnHeadline.Text = "TUN остановлен";
         var notice = Str(state,"notice"); if (notice.Length > 0) VpnStatus.Text = notice;
         UpdatePowerAppearance();
@@ -234,7 +234,7 @@ public partial class MainWindow : Window
     private async void PowerClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         await RefreshTunState();
-        if (tunActive || tunNodeId.Length > 0) {
+        if (tunActive || tunNodeId.Length > 0 || tunRecoveryPending) {
             var stopped = await Request("api/vpn-tun", HttpMethod.Post, new { action = "disconnect", consent = true });
             ApplyTunState(stopped); await RefreshVpn(); return;
         }

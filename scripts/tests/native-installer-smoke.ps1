@@ -69,6 +69,20 @@ try {
     if ($cryptKey.status -ne 200 -or $cryptKey.body.publicKey.Length -ne 43) { throw 'NEXUS Crypt public key failed' }
     $cryptKeyAgain = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='crypt-key';consent=$true}
     if ($cryptKeyAgain.body.publicKey -ne $cryptKey.body.publicKey) { throw 'NEXUS Crypt key changed' }
+    $cryptFixture = 'vless://12345678-1234-1234-1234-123456789abc@example.com:8443?security=tls#CryptSmoke'
+    $token = ($cryptFixture | go run ./cmd/nexus-crypt -recipient $cryptKey.body.publicKey -days 1)
+    if ($LASTEXITCODE -ne 0 -or $token -notlike 'nexus://crypt1/*') { throw 'NEXUS Crypt issuance failed' }
+    $encrypted = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$token;consent=$true}
+    if ($encrypted.status -ne 200) { throw 'NEXUS Crypt import failed' }
+    $cryptSource = @($encrypted.body.sources | Where-Object {$_.label -eq 'NEXUS Crypt'})
+    if ($cryptSource.Count -ne 1) { throw 'NEXUS Crypt source missing' }
+    $cryptNode = @($encrypted.body.nodes | Where-Object {$_.sourceID -eq $cryptSource[0].id})
+    if ($cryptNode.Count -ne 1 -or $cryptNode[0].engine -ne 'xray') { throw 'NEXUS Crypt engine mismatch' }
+    $cryptRefreshed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$cryptSource[0].id;consent=$true}
+    if ($cryptRefreshed.status -ne 200) { throw 'NEXUS Crypt refresh failed' }
+    $cryptRemoved = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$cryptSource[0].id;consent=$true}
+    if ($cryptRemoved.status -ne 200) { throw 'NEXUS Crypt fixture cleanup failed' }
+    Write-Host 'PASS: NEXUS Crypt issue, DPAPI key, import, refresh and remove'
     $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
     if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
     $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}

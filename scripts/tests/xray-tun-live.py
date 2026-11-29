@@ -67,7 +67,7 @@ def signal_child(pid):
     finally:
         k.FreeConsole()
 
-def main(core):
+def main(core, crash=False):
     if os.name != "nt":
         raise RuntimeError("Windows runner required")
     core = Path(core).resolve(strict=True)
@@ -136,7 +136,12 @@ def main(core):
                         raise RuntimeError("TUN did not carry fixture traffic")
                     print("PASS: actual Windows TUN adapter, limited route, HTTP packet transfer")
                 finally:
-                    graceful = stop_child(child)
+                    if crash:
+                        child.kill()
+                        child.wait(timeout=10)
+                        graceful = True  # intentional forced termination, not graceful
+                    else:
+                        graceful = stop_child(child)
                     child = None
     finally:
         if child is not None:
@@ -152,9 +157,9 @@ def main(core):
             raise RuntimeError("Default routes not restored")
     if not graceful:
         raise RuntimeError("Graceful console signal shutdown failed")
-    print("PASS: Xray graceful shutdown, fixture route cleanup, unchanged default routes")
+    print("PASS: Xray forced crash cleanup, unchanged default routes" if crash else "PASS: Xray graceful shutdown, fixture route cleanup, unchanged default routes")
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--signal-child":
         sys.exit(signal_child(int(sys.argv[2])))
-    main(sys.argv[1])
+    main(sys.argv[1], "--crash" in sys.argv[2:])
