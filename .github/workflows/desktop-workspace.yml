@@ -79,3 +79,15 @@ jobs:
             release/NEXUS-Native-Setup-x64.exe
             release/NEXUS-Native-Windows-x64.sha256
           if-no-files-found: error
+  native-installer-smoke:
+    runs-on: windows-latest
+    needs: [windows, package]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: native-artifact
+      - name: Install native app, verify SCM and IPC, uninstall
+        shell: powershell
+        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe

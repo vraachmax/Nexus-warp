@@ -1,0 +1,45 @@
+param([Parameter(Mandatory=$true)][string]$Installer)
+$ErrorActionPreference = 'Stop'
+$installerPath = (Resolve-Path -LiteralPath $Installer).Path
+$serviceName = 'NexusNativeController'
+$installDir = Join-Path $env:ProgramFiles 'NEXUS Native'
+if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Unexpected existing NEXUS service on clean test runner' }
+function Invoke-Controller([string]$Path,[string]$Method,[object]$Body) {
+    $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'NexusNativeController.v1', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+    try {
+        $pipe.Connect(10000)
+        $utf8 = New-Object Text.UTF8Encoding($false)
+        $writer = New-Object IO.StreamWriter($pipe,$utf8,4096,$true)
+        $reader = New-Object IO.StreamReader($pipe,$utf8,$false,4096,$true)
+        $writer.WriteLine((@{path=$Path;method=$Method;body=$Body} | ConvertTo-Json -Compress -Depth 5))
+        $writer.Flush()
+        $response = $reader.ReadLineAsync()
+        if (!$response.Wait(30000)) { throw 'Controller timeout' }
+        if (!$response.Result) { throw 'Controller returned no data' }
+        return ($response.Result | ConvertFrom-Json)
+    } finally { $pipe.Dispose() }
+}
+try {
+    $process = Start-Process -FilePath $installerPath -ArgumentList '/S' -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "Installer exit: $($process.ExitCode)" }
+    if (!(Test-Path -LiteralPath (Join-Path $installDir 'native\NEXUS-Desktop.exe'))) { throw 'Native EXE missing' }
+    $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if (!$service -or $service.State -ne 'Running') { throw 'Service not running' }
+    $servicePid = $service.ProcessId
+    $status = Invoke-Controller 'api/status' 'GET' $null
+    if ($status.status -ne 200 -or $status.body.platform -ne 'windows') { throw 'Invalid controller status' }
+    $forbidden = Invoke-Controller 'api/bootstrap' 'GET' $null
+    if ($forbidden.status -ne 404) { throw 'Legacy bootstrap unexpectedly exposed' }
+    $guest = Invoke-Controller 'api/desktop-space' 'POST' @{action='state'}
+    if ($guest.status -ne 200 -or $guest.body.connected -ne $false) { throw 'Unexpected guest state' }
+    $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if ($service.ProcessId -ne $servicePid -or $service.State -ne 'Running') { throw 'Service did not survive client disconnect' }
+    Write-Host 'PASS: installer, SCM registration, IPC requests, rejected legacy endpoint, reconnect without controller restart'
+} finally {
+    $uninstaller = Join-Path $installDir 'Uninstall.exe'
+    if (Test-Path -LiteralPath $uninstaller) {
+        $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Uninstaller exit: $($process.ExitCode)" }
+    }
+    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Service still registered after uninstall' }
+}
