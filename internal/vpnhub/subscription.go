@@ -210,8 +210,14 @@ func InspectSubscriptionBody(body string) (SubscriptionPreview, error) {
 	decoded, err := decodeSubscriptionBody(body)
 	if err != nil { return SubscriptionPreview{}, err }
 	if strings.HasPrefix(decoded, "{") || strings.HasPrefix(decoded, "[") {
-		counts, err := inspectJSON(decoded)
-		return SubscriptionPreview{Format:"xray-json", Protocols:counts}, err
+		if lines, skipped, err := StructuredLinks(decoded); err == nil {
+   counts:=map[string]int{}
+   for _,line:=range lines{d,_:=InspectLink(line);counts[d.Protocol]++}
+   format:="structured-json"
+   return SubscriptionPreview{Format:format,Protocols:counts,Skipped:skipped},nil
+  }
+  counts, err := inspectJSON(decoded)
+  return SubscriptionPreview{Format:"xray-json", Protocols:counts}, err
 	}
 	lines, skipped, err := parseLineSubscription(decoded)
 	if err != nil { return SubscriptionPreview{}, err }

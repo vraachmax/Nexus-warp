@@ -23,15 +23,17 @@ func loadNodeCatalog(ctx context.Context, root, link string, deviceID bool) (str
 	descriptor, err := vpnhub.InspectLink(normalized)
 	if err != nil { return "", nil, nil, 0, err }
 	lines := []string{normalized}
+ skippedFormat := 0
 	if descriptor.Kind == "subscription" {
 		if deviceID {
 			ctx, err = vpnhub.WithDeviceRegistration(ctx, root, normalized)
 			if err != nil { return "", nil, nil, 0, err }
 		}
-		lines, err = vpnhub.SubscriptionNodes(ctx, normalized)
+		lines, skippedFormat, err = vpnhub.CatalogSubscriptionNodes(ctx, normalized)
 		if err != nil { return "", nil, nil, 0, err }
 	}
 	nodes, choices, skipped := catalogNodes(lines)
+ skipped += skippedFormat
 	if len(nodes) == 0 { return "", nil, nil, skipped, errors.New("Нет поддерживаемых сетевым движком узлов") }
 	return normalized, nodes, choices, skipped, nil
 }
