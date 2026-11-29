@@ -35,6 +35,20 @@ try {
     $tunCheck = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$catalogID;nodeID=$catalog.body.nodes[0].id;consent=$true}
     if ($tunCheck.status -ne 200 -or !$tunCheck.body.valid -or $tunCheck.body.active) { throw "Packaged Mihomo TUN config validation failed: $($tunCheck.status)" }
     Write-Host "PASS: packaged Mihomo parses generated TUN config without activating network"
+    foreach ($transport in @('xhttp','httpupgrade')) {
+        $transportLink = "vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls&type=$transport&path=%2Fvpn"
+        $added = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$transportLink;consent=$true}
+        if ($added.status -ne 200) { throw "Transport catalog import failed: $transport" }
+        $entry = @($added.body.sources | Where-Object { $_.id -ne $catalogID })
+        if ($entry.Count -ne 1) { throw 'Transport catalog source mismatch' }
+        $row = @($added.body.nodes | Where-Object { $_.sourceID -eq $entry[0].id })
+        if ($row.Count -ne 1) { throw 'Transport catalog node mismatch' }
+        $checked = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$entry[0].id;nodeID=$row[0].id;consent=$true}
+        if ($checked.status -ne 200 -or !$checked.body.valid -or $checked.body.active) { throw "Packaged engine rejected $transport" }
+        $deleted = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$entry[0].id;consent=$true}
+        if ($deleted.status -ne 200) { throw 'Transport fixture cleanup failed' }
+        Write-Host "PASS: packaged engine accepts $transport configuration (no network activation)"
+    }
     $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
     if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
     $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}
