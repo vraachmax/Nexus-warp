@@ -23,7 +23,39 @@ public partial class MainWindow : Window
     private bool chooseSpaceServer;
     private string spaceStatus = "Состояние пространства не проверено";
     private sealed record VpnProfile(string Name, string Label, bool Connected);
-    private sealed record Node(string Id, string Label);
+    private sealed record Node(string Id, string Label)
+    {
+        // Provider label only; not a verified exit location.
+        private string Code => Label.Contains("🇩🇪") || Label.Contains("Германия", StringComparison.OrdinalIgnoreCase) || Label.Contains("Germany", StringComparison.OrdinalIgnoreCase) ? "DE" :
+            Label.Contains("🇳🇱") || Label.Contains("Нидерланды", StringComparison.OrdinalIgnoreCase) || Label.Contains("Netherlands", StringComparison.OrdinalIgnoreCase) ? "NL" :
+            Label.Contains("🇫🇮") || Label.Contains("Финляндия", StringComparison.OrdinalIgnoreCase) || Label.Contains("Finland", StringComparison.OrdinalIgnoreCase) ? "FI" :
+            Label.Contains("🇵🇱") || Label.Contains("Польша", StringComparison.OrdinalIgnoreCase) || Label.Contains("Poland", StringComparison.OrdinalIgnoreCase) ? "PL" : "";
+        public string Region => Code switch { "DE" => "Германия", "NL" => "Нидерланды", "FI" => "Финляндия", "PL" => "Польша", _ => "Сервер провайдера" };
+        public string RegionFallback => Code == "" ? "VPN" : "";
+        public System.Windows.Media.Brush FlagBrush
+        {
+            get
+            {
+                string[] colors = Code switch { "DE" => new[] { "#161616", "#D62D31", "#F4C74D" }, "NL" => new[] { "#B63043", "#F1F3F6", "#234C9D" }, "PL" => new[] { "#F5F5F5", "#F5F5F5", "#DC3553" }, _ => Array.Empty<string>() };
+                if (Code == "FI")
+                {
+                    var group = new System.Windows.Media.DrawingGroup();
+                    group.Children.Add(new System.Windows.Media.GeometryDrawing(System.Windows.Media.Brushes.White, null, new System.Windows.Media.RectangleGeometry(new Rect(0,0,37,26))));
+                    group.Children.Add(new System.Windows.Media.GeometryDrawing(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(34,65,132)), null, new System.Windows.Media.RectangleGeometry(new Rect(0,10,37,6))));
+                    group.Children.Add(new System.Windows.Media.GeometryDrawing(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(34,65,132)), null, new System.Windows.Media.RectangleGeometry(new Rect(10,0,6,26))));
+                    return new System.Windows.Media.DrawingBrush(group);
+                }
+                if (colors.Length == 0) return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(27,60,72));
+                var brush = new System.Windows.Media.LinearGradientBrush { StartPoint = new Point(0,0), EndPoint = new Point(0,1) };
+                for (int i=0;i<3;i++) {
+                    var color = (System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(colors[i]);
+                    brush.GradientStops.Add(new System.Windows.Media.GradientStop(color,i/3.0));
+                    brush.GradientStops.Add(new System.Windows.Media.GradientStop(color,(i+1)/3.0-.001));
+                }
+                return brush;
+            }
+        }
+    }
     public MainWindow() => InitializeComponent();
 
     private static string Str(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
@@ -79,7 +111,7 @@ public partial class MainWindow : Window
     private void ShowPage(string page)
     {
         currentPage = page;
-        PageHeader.Margin = new Thickness(16, page == "vpn" ? 12 : page == "space" ? 3 : 0, 0, page == "settings" ? 23 : 29);
+        PageHeader.Margin = new Thickness(16, page == "vpn" ? 12 : page == "space" ? 3 : 0, 0, page == "settings" ? 23 : 27);
         MainColumn.Width = new GridLength(page == "settings" ? 57 : page == "space" ? 67.2 : 65.6, GridUnitType.Star);
         SideColumn.Width = new GridLength(page == "settings" ? 43 : page == "space" ? 32.8 : 34.4, GridUnitType.Star);
         PageTitle.Text = page == "vpn" ? "VPN Hub" : page == "space" ? "AI Space" : "Настройки";
