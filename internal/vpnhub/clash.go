@@ -62,7 +62,7 @@ func clashLink(o object)(string,bool){
  if strings.Contains(host,":")&&net.ParseIP(host)==nil{return "",false}
  switch p{
  case "vless","trojan":
-  keys:="name type server port tls skip-cert-verify network servername sni client-fingerprint alpn reality-opts ws-opts grpc-opts udp"
+  keys:="name type server port tls skip-cert-verify network servername sni client-fingerprint alpn reality-opts ws-opts grpc-opts xhttp-opts udp"
   secret:=str(o,"password")
   if p=="vless"{keys+=" uuid flow";secret=str(o,"uuid")}else{keys+=" password"}
   if !allowed(o,keys)||!absentOrFalse(o,"skip-cert-verify"){return "",false}
@@ -78,13 +78,19 @@ func clashLink(o object)(string,bool){
    q.Set("security","reality");set(q,"pbk",str(r,"public-key"));set(q,"sid",str(r,"short-id"))
   }
   transport:=str(o,"network");if transport==""{transport="tcp"};q.Set("type",transport)
+  if transport!="xhttp"&&len(o["xhttp-opts"])>0{return "",false}
   switch transport{
   case "tcp":if len(o["ws-opts"])>0||len(o["grpc-opts"])>0{return "",false}
   case "ws":
-   if len(o["grpc-opts"])>0{return "",false};w:=obj(o["ws-opts"]);if !allowed(w,"path headers"){return "",false}
+   if len(o["grpc-opts"])>0{return "",false};w:=obj(o["ws-opts"]);if !allowed(w,"path headers v2ray-http-upgrade"){return "",false};if len(w["v2ray-http-upgrade"])>0{if flag(w,"v2ray-http-upgrade"){q.Set("type","httpupgrade")}else if !absentOrFalse(w,"v2ray-http-upgrade"){return "",false}}
    set(q,"path",str(w,"path"));if len(w["headers"])>0{h,ok:=hostHeader(obj(w["headers"]));if !ok{return "",false};set(q,"host",h)}
   case "grpc":
    if len(o["ws-opts"])>0{return "",false};g:=obj(o["grpc-opts"]);if !allowed(g,"grpc-service-name")||str(g,"grpc-service-name")==""{return "",false};set(q,"serviceName",str(g,"grpc-service-name"))
+  case "xhttp":
+   if p!="vless"||len(o["ws-opts"])>0||len(o["grpc-opts"])>0{return "",false}
+   v:=obj(o["xhttp-opts"]);if !allowed(v,"path host mode"){return "",false}
+   switch str(v,"mode"){case "", "auto","stream-one","stream-up","packet-up":default:return "",false}
+   set(q,"path",str(v,"path"));set(q,"host",str(v,"host"));set(q,"mode",str(v,"mode"))
   default:return "",false
   }
   return labelLink(p,host,port,secret,label,q)

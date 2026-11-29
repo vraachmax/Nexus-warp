@@ -64,9 +64,24 @@ func desktopNode(line string) (map[string]any, error) {
 	if transport == "" {
 		transport = "tcp"
 	}
-	if transport != "tcp" && transport != "ws" && transport != "grpc" {
+	if transport == "raw" { transport = "tcp" }
+	if transport == "splithttp" { transport = "xhttp" }
+	if transport != "tcp" && transport != "ws" && transport != "grpc" && transport != "xhttp" && transport != "httpupgrade" {
 		return nil, unavailable
 	}
+	// Do not silently ignore options that affect the new transport's semantics.
+	if transport == "xhttp" || transport == "httpupgrade" {
+		for k, values := range q {
+			if len(values)!=1 { return nil, unavailable }
+			switch k {
+			case "type","security","sni","fp","pbk","sid","flow","alpn","host","path","mode","encryption","udp":
+			default: return nil, errors.New("Неподдерживаемый параметр транспорта XHTTP/HTTPUpgrade")
+			}
+		}
+		if q.Get("encryption")!="" && q.Get("encryption")!="none" { return nil, unavailable }
+		if transport=="httpupgrade" && q.Get("mode")!="" { return nil, unavailable }
+	}
+	if transport=="xhttp" && u.Scheme!="vless" { return nil, unavailable }
 	security := q.Get("security")
 	if security != "tls" && !(u.Scheme == "trojan" && security == "") && !(security == "reality" && u.Scheme == "vless") {
 		return nil, unavailable
@@ -113,6 +128,22 @@ func desktopNode(line string) (map[string]any, error) {
 	}
 	if transport == "ws" {
 		n["ws-opts"] = map[string]any{"path": q.Get("path"), "headers": map[string]string{"Host": q.Get("host")}}
+	}
+	if transport=="xhttp" {
+		mode:=q.Get("mode")
+		switch mode {case "", "auto","stream-one","stream-up","packet-up": default:return nil, unavailable}
+		opts:=map[string]any{}
+		if v:=q.Get("path");v!=""{opts["path"]=v}
+		if v:=q.Get("host");v!=""{opts["host"]=v}
+		if mode!=""{opts["mode"]=mode}
+		n["xhttp-opts"]=opts
+	}
+	if transport=="httpupgrade" {
+		n["network"]="ws"
+		opts:=map[string]any{"v2ray-http-upgrade":true}
+		if v:=q.Get("path");v!=""{opts["path"]=v}
+		if v:=q.Get("host");v!=""{opts["headers"]=map[string]string{"Host":v}}
+		n["ws-opts"]=opts
 	}
 	return n, nil
 }

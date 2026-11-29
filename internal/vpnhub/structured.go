@@ -52,9 +52,13 @@ func xrayLink(o object,label string)(string,bool){
  p:=str(o,"protocol");if p!="vless"&&p!="trojan"{return "",false}
  if m:=o["mux"];len(m)>0 {v:=obj(m);if !allowed(v,"enabled")||!absentOrFalse(v,"enabled"){return "",false}}
  settings:=obj(o["settings"]);stream:=obj(o["streamSettings"])
- if !allowed(stream,"network security tlsSettings realitySettings tcpSettings rawSettings wsSettings grpcSettings"){return "",false}
+ if !allowed(stream,"network security tlsSettings realitySettings tcpSettings rawSettings wsSettings grpcSettings xhttpSettings splithttpSettings httpupgradeSettings"){return "",false}
  q:=url.Values{}
  transport:=str(stream,"network");if transport==""||transport=="raw"{transport="tcp"}
+ if transport=="splithttp"{transport="xhttp"}
+ for _,k:=range []string{"xhttpSettings","splithttpSettings","httpupgradeSettings"}{
+  if len(stream[k])>0 && !((transport=="xhttp"&&(k=="xhttpSettings"||k=="splithttpSettings"))||(transport=="httpupgrade"&&k=="httpupgradeSettings")){return "",false}
+ }
  q.Set("type",transport)
  security:=str(stream,"security");if security!="tls"&&security!="reality"{return "",false};q.Set("security",security)
  if security=="tls"{
@@ -81,6 +85,18 @@ func xrayLink(o object,label string)(string,bool){
  case "grpc":
   if len(stream["tcpSettings"])>0||len(stream["rawSettings"])>0||len(stream["wsSettings"])>0{return "",false}
   g:=obj(stream["grpcSettings"]);if !allowed(g,"serviceName multiMode")||!absentOrFalse(g,"multiMode")||str(g,"serviceName")==""{return "",false};set(q,"serviceName",str(g,"serviceName"))
+ case "xhttp","httpupgrade":
+  if len(stream["tcpSettings"])>0||len(stream["rawSettings"])>0||len(stream["wsSettings"])>0||len(stream["grpcSettings"])>0{return "",false}
+  if transport=="xhttp"{
+   if p!="vless"||len(stream["xhttpSettings"])>0&&len(stream["splithttpSettings"])>0{return "",false}
+   raw:=stream["xhttpSettings"];if len(raw)==0{raw=stream["splithttpSettings"]}
+   v:=obj(raw);if !allowed(v,"path host mode"){return "",false}
+   switch str(v,"mode"){case "", "auto","stream-one","stream-up","packet-up":default:return "",false}
+   set(q,"mode",str(v,"mode"));set(q,"path",str(v,"path"));set(q,"host",str(v,"host"))
+  }else{
+   v:=obj(stream["httpupgradeSettings"]);if !allowed(v,"path host"){return "",false}
+   set(q,"path",str(v,"path"));set(q,"host",str(v,"host"))
+  }
  default:return "",false
  }
  var host,secret string;var port int
@@ -117,6 +133,7 @@ func singLink(o object,label string)(string,bool){
   tr:=obj(o["transport"]);switch str(tr,"type"){
   case "ws":if !allowed(tr,"type path headers"){return "",false};q.Set("type","ws");set(q,"path",str(tr,"path"));if len(tr["headers"])>0{h,ok:=hostHeader(obj(tr["headers"]));if !ok{return "",false};set(q,"host",h)}
   case "grpc":if !allowed(tr,"type service_name")||str(tr,"service_name")==""{return "",false};q.Set("type","grpc");set(q,"serviceName",str(tr,"service_name"))
+  case "httpupgrade":if !allowed(tr,"type path host"){return "",false};q.Set("type","httpupgrade");set(q,"path",str(tr,"path"));set(q,"host",str(tr,"host"))
   default:return "",false
   }
  }
