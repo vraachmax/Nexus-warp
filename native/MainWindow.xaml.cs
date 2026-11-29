@@ -28,58 +28,33 @@ public partial class MainWindow : Window
     private static string Str(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
     private static bool Bool(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
     private Task<JsonElement> Api(object body) => Request("api/desktop-space", HttpMethod.Post, body);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
-    private static void VerifyServer(NamedPipeClientStream pipe)
+    private readonly ControllerTransport controller = new();
+    private Task<JsonElement> Request(string path, HttpMethod method, object? body = null) => controller.Request(path, method, body);
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
-        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint pid)) throw new InvalidOperationException("Не удалось проверить службу NEXUS.");
-        using var process = Process.GetProcessById(checked((int)pid));
-        var actual = process.MainModule?.FileName;
-        var expected = Path.Combine(AppContext.BaseDirectory, "NEXUS-Connect.exe");
-        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Обнаружен неизвестный контроллер. Запрос заблокирован.");
+        ShowPage("vpn");
+        HostState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба NEXUS запущена" : "Служба NEXUS не запущена. Проверьте установку.";
+        WorkspaceState.Text = "Для изменения сетевых настроек разрешите управление.";
     }
-    private async Task<JsonElement> Request(string path, HttpMethod method, object? body = null)
+    private async void AuthorizeClick(object sender, RoutedEventArgs e)
     {
-        using var pipe = new NamedPipeClientStream(".", "NexusNativeController.v1", PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(46));
-        await pipe.ConnectAsync(5000, timeout.Token);
-        VerifyServer(pipe);
-        var payload = JsonSerializer.SerializeToUtf8Bytes(new { path, method = method.Method, body });
-        if (payload.Length > 32000) throw new InvalidOperationException("Запрос слишком велик.");
-        await pipe.WriteAsync(payload, timeout.Token);
-        await pipe.WriteAsync(new byte[] { 10 }, timeout.Token);
-        await pipe.FlushAsync(timeout.Token);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[4096];
-        for (;;)
-        {
-            int n = await pipe.ReadAsync(chunk, timeout.Token);
-            if (n == 0) break;
-            if (buffer.Length + n > 1048576) throw new InvalidOperationException("Ответ контроллера слишком велик.");
-            buffer.Write(chunk, 0, n);
-            if (chunk[n-1] == 10) break;
-        }
-        using var doc = JsonDocument.Parse(buffer.ToArray());
-        var status = doc.RootElement.GetProperty("status").GetInt32();
-        var result = doc.RootElement.GetProperty("body");
-        if (status >= 400) throw new InvalidOperationException(Str(result, "error") is { Length: > 0 } s ? s : "Ошибка контроллера.");
-        return result.Clone();
-    }
-    private async void OnLoaded(object sender, RoutedEventArgs e)
-    {
+        if (busy) return;
+        AuthorizeButton.IsEnabled = false;
         try
         {
-            await Request("api/status", HttpMethod.Get);
+            await controller.Authorize();
             ready = true;
             Controls.IsEnabled = true;
-            ShowPage("vpn");
-            await Run(RefreshVpn);
+            HostState.Text = "Сеанс управления разрешён";
+            AuthorizeButton.Content = "Управление разрешено";
+            await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
         }
         catch (Exception ex)
         {
-            WorkspaceState.Text = "Служба NEXUS недоступна. Установите NEXUS через Setup.exe и проверьте службу Windows.";
-            HostState.Text = ex.Message;
+            ready = false; Controls.IsEnabled = false;
+            HostState.Text = "Сеанс не открыт: " + ex.Message;
         }
+        finally { AuthorizeButton.IsEnabled = !controller.IsAuthorized; }
     }
     private async Task Run(Func<Task> work)
     {
@@ -87,7 +62,7 @@ public partial class MainWindow : Window
         busy = true; Controls.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
         try { await work(); }
         catch (Exception ex) { Notice.Text = ex.Message; }
-        finally { busy = false; Controls.IsEnabled = true; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = currentPage != "vpn"; SpaceNav.IsEnabled = currentPage != "space"; SettingsNav.IsEnabled = currentPage != "settings"; }
+        finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = ready; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.Content = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = currentPage != "vpn"; SpaceNav.IsEnabled = currentPage != "space"; SettingsNav.IsEnabled = currentPage != "settings"; }
     }
     private async Task Refresh()
     {
@@ -185,17 +160,12 @@ public partial class MainWindow : Window
     private async void OpenClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         await Refresh();
-        if (!admin) throw new InvalidOperationException("Требуются права администратора.");
+        if (!admin) throw new InvalidOperationException("Служба не обладает необходимыми полномочиями.");
         if (!hyperv)
         {
             if (MessageBox.Show("Для AI-пространства требуется Hyper-V. Включить компоненты Windows? Может потребоваться перезагрузка. На Windows Home Hyper-V недоступен.", "Подготовка Windows", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             Notice.Text = "Включаем Hyper-V. Не закрывайте окно.";
-            var ps = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All -NoRestart | Out-Null" }) ps.ArgumentList.Add(arg);
-            using var p = Process.Start(ps) ?? throw new InvalidOperationException("Не удалось запустить подготовку Windows.");
-            var stdout = p.StandardOutput.ReadToEndAsync(); var stderr = p.StandardError.ReadToEndAsync();
-            await p.WaitForExitAsync(); await stdout;
-            if (p.ExitCode != 0) throw new InvalidOperationException("Hyper-V не включён: " + await stderr);
+            await Api(new { action = "enable-hyperv", consent = true });
             await Refresh();
             if (!hyperv) { Notice.Text = "Компоненты включены. Перезагрузите Windows и снова откройте NEXUS."; return; }
         }
@@ -214,7 +184,7 @@ public partial class MainWindow : Window
         Notice.Text = Str(result, "message");
         await Refresh();
         var viewer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "vmconnect.exe");
-        var start = new ProcessStartInfo(viewer) { UseShellExecute = false };
+        var start = new ProcessStartInfo(viewer) { UseShellExecute = true, Verb = "runas" };
         start.ArgumentList.Add("localhost"); start.ArgumentList.Add("NEXUS AI Workspace");
         Process.Start(start);
     });
@@ -222,6 +192,7 @@ public partial class MainWindow : Window
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (busy) { e.Cancel = true; return; }
+        controller.Dispose();
         // The SCM-owned controller and its network processes are independent of the window.
     }
 }

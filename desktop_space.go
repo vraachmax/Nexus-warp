@@ -283,6 +283,18 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("Постоянное пространство требует Windows с Hyper-V"))
 		return
 	}
+	if body.Action == "enable-hyperv" {
+		if !controllerServiceMode || !body.Consent { fail(w, 403, errors.New("Подтвердите установку Hyper-V в NEXUS")); return }
+		if !desktopLock.TryLock() { fail(w, 409, errors.New("Операция уже выполняется")); return }
+		defer desktopLock.Unlock()
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+		defer cancel()
+		shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All -NoRestart | Out-Null")
+		if err := cmd.Run(); err != nil { fail(w, 500, errors.New("Hyper-V не включён. Проверьте редакцию Windows, виртуализацию и компоненты ОС.")); return }
+		send(w, 200, map[string]string{"message":"Компоненты Hyper-V включены. Может потребоваться перезагрузка."})
+		return
+	}
 	if body.Action == "preflight" || body.Action == "pick-image" {
 		script := preflightScript
 		if body.Action == "pick-image" {

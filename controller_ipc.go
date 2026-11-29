@@ -35,7 +35,7 @@ func controllerDispatch(a *api, request controllerRequest) controllerResponse {
   var action struct { Action string }
   if json.Unmarshal(request.Body,&action)!=nil { return controllerError(400,"Неверная операция") }
   switch action.Action {
-  case "preflight","state","nodes","open","stop","forget","reset-exit","backups","backup","restore":
+  case "preflight","state","nodes","open","stop","forget","reset-exit","backups","backup","restore","enable-hyperv":
    handler=a.desktopSpace
   default: return controllerError(403,"Операция недоступна в службе")
   }

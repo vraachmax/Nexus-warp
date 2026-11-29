@@ -10,6 +10,7 @@
         <Button x:Name="SettingsNav" Content="Настройки" Click="SettingsNavClick"/>
         <Separator Margin="0,22,0,18"/>
         <TextBlock Text="Нативный клиент • Preview" Foreground="#8EA6B2" FontSize="11"/>
+        <Button x:Name="AuthorizeButton" Content="Разрешить управление" Click="AuthorizeClick"/>
         <TextBlock x:Name="HostState" Text="Проверка Windows…" Margin="0,12,0,0" Foreground="#B8C8D0" FontSize="12"/>
       </StackPanel>
     </Border>
