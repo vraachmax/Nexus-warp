@@ -15,6 +15,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Compile native WPF client
+        run: dotnet build native/Nexus.Desktop.csproj -c Release
       - name: Test Windows credential storage and controller
         run: go test -v .
       - name: Validate guest scripts, Windows preflight and account scope

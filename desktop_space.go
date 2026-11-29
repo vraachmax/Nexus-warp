@@ -272,7 +272,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Link, Image, Action, NodeID, PreviousID, Backup string
-		LockExit, Consent, Remember                     bool
+		LockExit, Consent, Remember, DeviceID           bool
 	}
 	if e := decode(w, r, &body); e != nil {
 		fail(w, 400, e)
@@ -419,7 +419,12 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	lines := []string{body.Link}
 	if strings.HasPrefix(body.Link, "https://") {
 		var e error
-		lines, e = vpnhub.SubscriptionNodes(r.Context(), body.Link)
+		ctx := r.Context()
+		if body.DeviceID {
+			ctx, e = vpnhub.WithDeviceRegistration(ctx, a.service.Root, body.Link)
+			if e != nil { fail(w, 400, e); return }
+		}
+		lines, e = vpnhub.SubscriptionNodes(ctx, body.Link)
 		if e != nil {
 			fail(w, 400, e)
 			return

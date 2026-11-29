@@ -308,6 +308,7 @@ func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Link    string `json:"link"`
 		Consent bool   `json:"consent"`
+		DeviceID bool `json:"deviceID"`
 	}
 	if err := decode(w, r, &body); err != nil {
 		fail(w, 400, errors.New("неверный запрос"))
@@ -317,7 +318,16 @@ func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("подтвердите запрос к провайдеру подписки"))
 		return
 	}
-	preview, err := vpnhub.FetchDetails(r.Context(), body.Link)
+	ctx := r.Context()
+	if body.DeviceID {
+		normalized, err := vpnhub.NormalizeImport(body.Link)
+		if err != nil { fail(w, 400, err); return }
+		if strings.HasPrefix(normalized, "https://") {
+			ctx, err = vpnhub.WithDeviceRegistration(ctx, a.service.Root, normalized)
+			if err != nil { fail(w, 400, err); return }
+		}
+	}
+	preview, err := vpnhub.FetchDetails(ctx, body.Link)
 	if err != nil {
 		fail(w, 400, err)
 		return

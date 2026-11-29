@@ -111,6 +111,7 @@ func fetchSubscriptionResponse(ctx context.Context, link string) (string, http.H
 	}
 	req.Header.Set("User-Agent", "NEXUS/0.6")
 	req.Header.Set("Accept", "text/plain, application/json, */*")
+	applyDeviceRegistration(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", nil, ErrSubscription

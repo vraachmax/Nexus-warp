@@ -88,7 +88,7 @@ public partial class MainWindow : Window
     }
     private async Task LoadNodes()
     {
-        var r = await Api(new { action = "nodes", link = Link.Password.Trim(), consent = true });
+        var r = await Api(new { action = "nodes", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
         previousId = Str(r, "saved");
         Nodes.Items.Clear();
         foreach (var n in r.GetProperty("nodes").EnumerateArray())
@@ -133,7 +133,7 @@ public partial class MainWindow : Window
         if (!prepared && !File.Exists(ImagePath.Text)) { Notice.Text = "Для первого запуска выберите официальный образ Windows ISO или подготовленный VHDX."; return; }
         if (MessageBox.Show("Запустить пространство через " + chosen.Label + "?", "NEXUS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         Notice.Text = "Готовим виртуальную машину и локальный шлюз…";
-        var result = await Api(new { action = "open", nodeID = chosen.Id, previousID = previousId, link = Link.Password.Trim(), image = ImagePath.Text, remember = Remember.IsChecked == true, consent = true });
+        var result = await Api(new { action = "open", nodeID = chosen.Id, previousID = previousId, link = Link.Password.Trim(), image = ImagePath.Text, remember = Remember.IsChecked == true, deviceID = DeviceRegistration.IsChecked == true, consent = true });
         previousId = chosen.Id;
         if (Remember.IsChecked == true) Link.Clear();
         Notice.Text = Str(result, "message");
