@@ -92,6 +92,7 @@ jobs:
         shell: powershell
         run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: NEXUS-Actual-WPF-Screens
           path: |

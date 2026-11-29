@@ -314,7 +314,8 @@ public partial class MainWindow : Window
                 var p = card.TranslatePoint(new Point(0,0), DesignSurface);
                 layout.Add(new { name=card.Name, x=p.X, y=p.Y, width=card.ActualWidth, height=card.ActualHeight });
             }
-            File.WriteAllText(Path.Combine(directory, page + "-layout.json"), JsonSerializer.Serialize(new { page, viewport=PageScroll.ViewportHeight, overflow=PageScroll.ScrollableHeight, cards=layout }, new JsonSerializerOptions { WriteIndented=true }));
+            var viewportOrigin = PageScroll.TranslatePoint(new Point(0,0), DesignSurface);
+            File.WriteAllText(Path.Combine(directory, page + "-layout.json"), JsonSerializer.Serialize(new { page, viewport=PageScroll.ViewportHeight, viewportTop=viewportOrigin.Y, viewportBottom=viewportOrigin.Y+PageScroll.ViewportHeight, overflow=PageScroll.ScrollableHeight, cards=layout }, new JsonSerializerOptions { WriteIndented=true }));
             int width = (int)Math.Ceiling(DesignSurface.ActualWidth), height = (int)Math.Ceiling(DesignSurface.ActualHeight);
             if (width != 1536 || height != 960) throw new InvalidOperationException("Unexpected reference canvas size");
             var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
