@@ -35,7 +35,7 @@ func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
  first,err:=newControllerPipe(true)
  if err!=nil{return false,3}
  done:=make(chan error,1)
- go func(){done<-serveControllerPipe(a,first)}()
+ go func(){done<-serveControllerPipe(&api{service:a},first)}()
  changes<-svc.Status{State:svc.Running,Accepts:svc.AcceptStop|svc.AcceptShutdown}
  for {
   select {
@@ -71,7 +71,7 @@ func serveControllerPipe(a *api,h windows.Handle) error {
   req,err:=readControllerRequest(f)
   response:=controllerError(400,"Неверный запрос IPC")
   if err==nil {response=controllerDispatch(a,req)}
-  _=json.NewEncoder(f).Encode(response)
+  if json.NewEncoder(f).Encode(response)==nil { _=windows.FlushFileBuffers(h) }
   // Closing after writing lets client read to EOF. No unauthenticated client is allowed.
   _=f.Close()
   h,err=newControllerPipe(true)
