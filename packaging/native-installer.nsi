@@ -15,8 +15,17 @@ RequestExecutionLevel admin
 Section
   SetShellVarContext all
   SetRegView 64
+  IfFileExists "$INSTDIR\native\NEXUS-Connect.exe" 0 copyfiles
+  ExecWait '"$INSTDIR\native\NEXUS-Connect.exe" -service-action=stop' $0
+  StrCmp $0 0 copyfiles
+  Abort "Не удалось остановить службу NEXUS."
+  copyfiles:
   SetOutPath "$INSTDIR"
   File /r "bundle\*"
+  ExecWait '"$INSTDIR\native\NEXUS-Connect.exe" -service-action=install' $0
+  StrCmp $0 0 installed
+  Abort "Не удалось запустить службу NEXUS."
+  installed:
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\NEXUS Native"
   CreateShortcut "$SMPROGRAMS\NEXUS Native\NEXUS.lnk" "$INSTDIR\native\NEXUS-Desktop.exe"
@@ -26,6 +35,10 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext all
   SetRegView 64
+  ExecWait '"$INSTDIR\native\NEXUS-Connect.exe" -service-action=remove' $0
+  StrCmp $0 0 removed
+  Abort "Не удалось удалить службу NEXUS."
+  removed:
   Delete "$SMPROGRAMS\NEXUS Native\NEXUS.lnk"
   RMDir "$SMPROGRAMS\NEXUS Native"
   RMDir /r "$INSTDIR\native"

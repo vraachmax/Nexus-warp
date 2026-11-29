@@ -172,6 +172,7 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 		return err
 	}
 	setup := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", bootstrap)
+	if controllerServiceMode { setup.Args = append(setup.Args, "-Headless") }
 	setup.Env = append(os.Environ(), "NEXUS_VM_ROOT="+root, "NEXUS_BASE_IMAGE="+image, "NEXUS_SETUP_ISO="+iso)
 	if output, e := setup.CombinedOutput(); e != nil {
 		return fmt.Errorf("Hyper-V: %s", strings.TrimSpace(string(output)))
@@ -528,7 +529,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	send(w, 200, map[string]string{"message": "Окно Hyper-V открыто, локальный шлюз принимает соединения. Доступ к сервисам проверяется внутри гостя."})
+	send(w, 200, map[string]string{"message": "Виртуальная машина запущена, локальный шлюз принимает соединения. Доступ к сервисам проверяется внутри гостя."})
 }
 
 func writeSubscription(path string, data []byte) error {

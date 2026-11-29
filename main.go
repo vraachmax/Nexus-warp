@@ -43,7 +43,12 @@ func main() {
 	data := flag.String("data-dir", filepath.Join(root, "nexus-connect"), "directory for private WireGuard configs")
 	listen := flag.String("listen", "127.0.0.1:8765", "local dashboard address (loopback only)")
 	openBrowser := flag.Bool("open-browser", true, "open the application window (Windows) or browser")
+	serviceAction := flag.String("service-action", "", "Windows controller service: run, install, stop, remove")
 	flag.Parse()
+	if *serviceAction != "" {
+		if err := windowsServiceAction(*serviceAction); err != nil { log.Fatal(err) }
+		return
+	}
 	host, port, err := net.SplitHostPort(*listen)
 	if err != nil || host != "127.0.0.1" {
 		log.Fatal("панель должна слушать только 127.0.0.1:PORT")

@@ -5,7 +5,10 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
-using System.Net.Sockets;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Threading;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,9 +17,6 @@ using Microsoft.Win32;
 namespace Nexus.Desktop;
 public partial class MainWindow : Window
 {
-    private readonly HttpClient http = new(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromMinutes(46) };
-    private Process? backend;
-    private string? token;
     private string previousId = "";
     private bool busy, prepared, hyperv, admin, ready;
     private string currentPage = "vpn";
@@ -28,51 +28,58 @@ public partial class MainWindow : Window
     private static string Str(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
     private static bool Bool(JsonElement e, string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
     private Task<JsonElement> Api(object body) => Request("api/desktop-space", HttpMethod.Post, body);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);
+    private static void VerifyServer(NamedPipeClientStream pipe)
+    {
+        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint pid)) throw new InvalidOperationException("Не удалось проверить службу NEXUS.");
+        using var process = Process.GetProcessById(checked((int)pid));
+        var actual = process.MainModule?.FileName;
+        var expected = Path.Combine(AppContext.BaseDirectory, "NEXUS-Connect.exe");
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Обнаружен неизвестный контроллер. Запрос заблокирован.");
+    }
     private async Task<JsonElement> Request(string path, HttpMethod method, object? body = null)
     {
-        if (backend is null || backend.HasExited || token is null) throw new InvalidOperationException("Локальный контроллер не запущен.");
-        using var req = new HttpRequestMessage(method, path);
-        if (body is not null) req.Content = JsonContent.Create(body);
-        req.Headers.Add("X-Nexus-Token", token);
-        using var response = await http.SendAsync(req);
-        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        if (!response.IsSuccessStatusCode) throw new InvalidOperationException(Str(doc.RootElement, "error") is { Length: > 0 } s ? s : "Ошибка контроллера.");
-        return doc.RootElement.Clone();
+        using var pipe = new NamedPipeClientStream(".", "NexusNativeController.v1", PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(46));
+        await pipe.ConnectAsync(5000, timeout.Token);
+        VerifyServer(pipe);
+        var payload = JsonSerializer.SerializeToUtf8Bytes(new { path, method = method.Method, body });
+        if (payload.Length > 32000) throw new InvalidOperationException("Запрос слишком велик.");
+        await pipe.WriteAsync(payload, timeout.Token);
+        await pipe.WriteAsync(new byte[] { 10 }, timeout.Token);
+        await pipe.FlushAsync(timeout.Token);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[4096];
+        for (;;)
+        {
+            int n = await pipe.ReadAsync(chunk, timeout.Token);
+            if (n == 0) break;
+            if (buffer.Length + n > 1048576) throw new InvalidOperationException("Ответ контроллера слишком велик.");
+            buffer.Write(chunk, 0, n);
+            if (chunk[n-1] == 10) break;
+        }
+        using var doc = JsonDocument.Parse(buffer.ToArray());
+        var status = doc.RootElement.GetProperty("status").GetInt32();
+        var result = doc.RootElement.GetProperty("body");
+        if (status >= 400) throw new InvalidOperationException(Str(result, "error") is { Length: > 0 } s ? s : "Ошибка контроллера.");
+        return result.Clone();
     }
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         try
         {
-            var core = Path.Combine(AppContext.BaseDirectory, "NEXUS-Connect.exe");
-            if (!File.Exists(core)) throw new FileNotFoundException("Рядом с NEXUS-Desktop.exe должен находиться NEXUS-Connect.exe.");
-            var lease = new TcpListener(IPAddress.Loopback, 0);
-            lease.Start();
-            int port = ((IPEndPoint)lease.LocalEndpoint).Port;
-            lease.Stop();
-            var info = new ProcessStartInfo(core) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory };
-            info.ArgumentList.Add("-open-browser=false");
-            info.ArgumentList.Add("-listen=127.0.0.1:" + port);
-            backend = Process.Start(info) ?? throw new InvalidOperationException("Не удалось запустить контроллер.");
-            http.BaseAddress = new Uri("http://127.0.0.1:" + port + "/");
-            for (int i = 0; i < 50; i++)
-            {
-                if (backend.HasExited) throw new InvalidOperationException("Контроллер завершился при старте.");
-                try
-                {
-                    using var doc = JsonDocument.Parse(await http.GetStringAsync("api/bootstrap"));
-                    token = Str(doc.RootElement, "token");
-                    if (!string.IsNullOrEmpty(token)) break;
-                }
-                catch (HttpRequestException) { }
-                await Task.Delay(200);
-            }
-            if (string.IsNullOrEmpty(token)) throw new InvalidOperationException("Контроллер не ответил.");
+            await Request("api/status", HttpMethod.Get);
             ready = true;
             Controls.IsEnabled = true;
             ShowPage("vpn");
             await Run(RefreshVpn);
         }
-        catch (Exception ex) { WorkspaceState.Text = ex.Message; HostState.Text = "Контроллер недоступен"; }
+        catch (Exception ex)
+        {
+            WorkspaceState.Text = "Служба NEXUS недоступна. Установите NEXUS через Setup.exe и проверьте службу Windows.";
+            HostState.Text = ex.Message;
+        }
     }
     private async Task Run(Func<Task> work)
     {
@@ -206,13 +213,15 @@ public partial class MainWindow : Window
         if (Remember.IsChecked == true) Link.Clear();
         Notice.Text = Str(result, "message");
         await Refresh();
+        var viewer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "vmconnect.exe");
+        var start = new ProcessStartInfo(viewer) { UseShellExecute = false };
+        start.ArgumentList.Add("localhost"); start.ArgumentList.Add("NEXUS AI Workspace");
+        Process.Start(start);
     });
     private async void StopClick(object sender, RoutedEventArgs e) => await Run(async () => { var result = await Api(new { action = "stop" }); Notice.Text = Str(result, "message"); await Refresh(); });
     private void OnClosing(object? sender, CancelEventArgs e)
     {
         if (busy) { e.Cancel = true; return; }
-        if (backend is { HasExited: false } && MessageBox.Show("Закрытие этой предварительной версии остановит шлюз AI Space. Активные туннели WireGuard управляются отдельно. Закрыть?", "NEXUS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) { e.Cancel = true; return; }
-        try { if (backend is { HasExited: false }) backend.Kill(); } catch (InvalidOperationException) { }
-        backend?.Dispose(); http.Dispose();
+        // The SCM-owned controller and its network processes are independent of the window.
     }
 }
