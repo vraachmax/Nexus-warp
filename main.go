@@ -317,10 +317,10 @@ func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("подтвердите запрос к провайдеру подписки"))
 		return
 	}
-	counts, err := vpnhub.FetchPreview(r.Context(), body.Link)
+	preview, err := vpnhub.FetchDetails(r.Context(), body.Link)
 	if err != nil {
 		fail(w, 400, err)
 		return
 	}
-	send(w, 200, map[string]any{"protocols": counts, "connected": false})
+	send(w, 200, map[string]any{"protocols": preview.Protocols, "format": preview.Format, "skipped": preview.Skipped, "userinfo": preview.UserInfo, "updateInterval": preview.UpdateInterval, "connected": false})
 }
