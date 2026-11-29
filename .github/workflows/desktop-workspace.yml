@@ -94,6 +94,11 @@ jobs:
       - name: Install native app, verify SCM and IPC, uninstall
         shell: powershell
         run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe
+      - name: Exercise actual Xray TUN on an isolated fixture route
+        shell: pwsh
+        run: |
+          Expand-Archive native-artifact/NEXUS-Native-Windows-x64.zip -DestinationPath "$env:RUNNER_TEMP/nexus-xray-fixture" -Force
+          python scripts/tests/xray-tun-live.py "$env:RUNNER_TEMP/nexus-xray-fixture/native/xray.exe"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

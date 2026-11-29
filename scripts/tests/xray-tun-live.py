@@ -1,0 +1,160 @@
+"""Windows-only route-limited live Xray TUN fixture. No public endpoint,
+no production credentials, no default route changes. Run only in disposable CI.
+"""
+import ctypes
+from ctypes import wintypes
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+NAME = "NexusXRAYTest"
+TARGET = "198.18.253.17"
+PREFIX = TARGET + "/32"
+GATEWAY = "198.18.253.21/30"
+
+def ps(command):
+    exe = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    return subprocess.check_output([str(exe), "-NoProfile", "-NonInteractive",
+                                    "-Command", "$ErrorActionPreference='Stop'; " + command],
+                                   text=True, timeout=30).strip()
+
+def default_routes():
+    return ps("Get-NetRoute | Where-Object DestinationPrefix -in '0.0.0.0/0','::/0' | Sort-Object InterfaceIndex,DestinationPrefix,NextHop | Select-Object InterfaceIndex,DestinationPrefix,NextHop,RouteMetric | ConvertTo-Json -Compress")
+
+def test_routes():
+    return int(ps(f"@(Get-NetRoute -DestinationPrefix '{PREFIX}' -ErrorAction SilentlyContinue).Count"))
+
+def own_adapters():
+    return int(ps(f"@(Get-NetAdapter -Name '{NAME}' -ErrorAction SilentlyContinue | Where-Object Status -eq 'Up').Count"))
+
+def stop_child(child):
+    # A separate console is created for the child. This test process is a
+    # console Python, so use a tiny fresh GUI-less helper to attach and signal.
+    if child.poll() is not None:
+        return child.returncode == 0
+    helper = subprocess.run([sys.executable, __file__, "--signal-child", str(child.pid)],
+                            creationflags=subprocess.CREATE_NO_WINDOW, timeout=8)
+    if helper.returncode == 0:
+        try:
+            return child.wait(timeout=15) == 0
+        except subprocess.TimeoutExpired:
+            pass
+    child.kill()
+    child.wait(timeout=10)
+    return False
+
+def signal_child(pid):
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.FreeConsole()
+    if not k.AttachConsole(wintypes.DWORD(pid)):
+        return 2
+    try:
+        if not k.SetConsoleCtrlHandler(None, True):
+            return 3
+        if not k.GenerateConsoleCtrlEvent(0, 0):  # dedicated child console only
+            return 4
+        time.sleep(0.5)
+        return 0
+    finally:
+        k.FreeConsole()
+
+def main(core):
+    if os.name != "nt":
+        raise RuntimeError("Windows runner required")
+    core = Path(core).resolve(strict=True)
+    assert core.with_name("wintun.dll").is_file(), "packaged Wintun missing"
+    if test_routes() or own_adapters():
+        raise RuntimeError("fixture route or adapter already exists; abort")
+    baseline = default_routes()
+    token = secrets.token_hex(24)
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(token.encode())
+        def log_message(self, *args):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    worker = threading.Thread(target=server.serve_forever, daemon=True)
+    worker.start()
+    child = None
+    graceful = False
+    try:
+        with tempfile.TemporaryDirectory(prefix="nexus-xray-tun-") as tmp:
+            # The only route points to a reserved benchmark address. Freedom
+            # redirect is TEST ONLY: proof packets reach Xray and the local HTTP
+            # fixture, never a production config or remote subscription.
+            config = {
+                "log":{"loglevel":"warning"},
+                "inbounds":[{"tag":"test-tun","protocol":"tun","settings":{
+                    "name":NAME,"desc":"NEXUS test","mtu":1500,
+                    "gateway":[GATEWAY],"autoSystemRoutingTable":[PREFIX],
+                    "autoOutboundsInterface":"auto"}}],
+                "outbounds":[{"tag":"fixture","protocol":"freedom","settings":{
+                    "redirect":f"127.0.0.1:{server.server_port}"}}],
+                "routing":{"rules":[{"type":"field","inboundTag":["test-tun"],"outboundTag":"fixture"}]}
+            }
+            path = Path(tmp) / "config.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            subprocess.run([str(core),"run","-test","-config",str(path)], check=True, timeout=20)
+            with (Path(tmp) / "engine.log").open("wb") as log:
+                child = subprocess.Popen([str(core),"run","-config",str(path)],
+                    cwd=str(core.parent), stdout=log, stderr=subprocess.STDOUT,
+                    creationflags=subprocess.CREATE_NEW_CONSOLE)
+                try:
+                    deadline = time.monotonic() + 45
+                    received = False
+                    while time.monotonic() < deadline:
+                        if child.poll() is not None:
+                            raise RuntimeError("Xray exited before fixture traffic")
+                        if test_routes() == 1 and own_adapters() == 1:
+                            if default_routes() != baseline:
+                                raise RuntimeError("Default routes changed")
+                            try:
+                                conn = http.client.HTTPConnection(TARGET, 18080, timeout=2)
+                                try:
+                                    conn.request("GET", "/nexus-tun-fixture")
+                                    response = conn.getresponse()
+                                    received = response.status == 200 and response.read(256).decode() == token
+                                finally:
+                                    conn.close()
+                            except (OSError, http.client.HTTPException):
+                                pass
+                            if received:
+                                break
+                        time.sleep(0.5)
+                    if not received:
+                        raise RuntimeError("TUN did not carry fixture traffic")
+                    print("PASS: actual Windows TUN adapter, limited route, HTTP packet transfer")
+                finally:
+                    graceful = stop_child(child)
+                    child = None
+    finally:
+        if child is not None:
+            stop_child(child)
+        server.shutdown()
+        server.server_close()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and (test_routes() or own_adapters()):
+            time.sleep(0.5)
+        if test_routes() or own_adapters():
+            raise RuntimeError("Xray left a fixture route or active adapter")
+        if default_routes() != baseline:
+            raise RuntimeError("Default routes not restored")
+    if not graceful:
+        raise RuntimeError("Graceful console signal shutdown failed")
+    print("PASS: Xray graceful shutdown, fixture route cleanup, unchanged default routes")
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "--signal-child":
+        sys.exit(signal_child(int(sys.argv[2])))
+    main(sys.argv[1])

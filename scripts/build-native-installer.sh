@@ -12,7 +12,7 @@ test -f "$stage/native/NEXUS-Desktop.exe"
 mkdir "$stage/bundle/native"
 cp -a "$stage/native/." "$stage/bundle/native/"
 # Controller finds the guest ISO and Mihomo beside its executable.
-mv "$stage/bundle/NEXUS-Connect.exe" "$stage/bundle/mihomo.exe" "$stage/bundle/xray.exe" "$stage/bundle/NexusSetup.iso" "$stage/bundle/native/"
+mv "$stage/bundle/NEXUS-Connect.exe" "$stage/bundle/mihomo.exe" "$stage/bundle/xray.exe" "$stage/bundle/wintun.dll" "$stage/bundle/NexusSetup.iso" "$stage/bundle/native/"
 cp native/README.md "$stage/bundle/README_NATIVE.md"
 cp packaging/native-installer.nsi "$stage/"
 makensis -V2 "$stage/native-installer.nsi"

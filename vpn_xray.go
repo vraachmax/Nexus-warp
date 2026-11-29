@@ -18,15 +18,20 @@ import (
 // Injected by the packager from the executable in the pinned official archive.
 // A development binary without this value cannot launch even validation.
 var xrayCoreHash string
+var xrayWintunHash string
 var errXrayUnsupported = errors.New("Конфигурация пока не поддерживается адаптером Xray")
 
 func verifiedXrayCore()(string,error){
- if len(xrayCoreHash)!=64{return "",errors.New("Xray отсутствует в проверенной сборке")}
+ if len(xrayCoreHash)!=64||len(xrayWintunHash)!=64{return "",errors.New("Xray/Wintun отсутствуют в проверенной сборке")}
  exe,e:=os.Executable();if e!=nil{return "",e}
  path:=filepath.Join(filepath.Dir(exe),"xray.exe")
  f,e:=os.Open(path);if e!=nil{return "",errors.New("Xray отсутствует; переустановите NEXUS")}
  defer f.Close()
  h:=sha256.New();if _,e=io.Copy(h,f);e!=nil||hex.EncodeToString(h.Sum(nil))!=xrayCoreHash{return "",errors.New("Контрольная сумма Xray не совпадает")}
+ dll,e:=os.Open(filepath.Join(filepath.Dir(exe),"wintun.dll"))
+ if e!=nil{return "",errors.New("Wintun отсутствует; переустановите NEXUS")}
+ defer dll.Close()
+ h.Reset();if _,e=io.Copy(h,dll);e!=nil||hex.EncodeToString(h.Sum(nil))!=xrayWintunHash{return "",errors.New("Контрольная сумма Wintun не совпадает")}
  return path,nil
 }
 func nodeString(n map[string]any,k string)string{v,_:=n[k].(string);return v}

@@ -63,8 +63,10 @@ with tempfile.TemporaryDirectory() as temp:
     download(f"https://github.com/XTLS/Xray-core/releases/download/{XRAY_TAG}/Xray-windows-64.zip", xray, XRAY_ZIP_SHA)
     with ZipFile(xray) as z:
         (stage / "xray.exe").write_bytes(z.read("xray.exe"))
+        (stage / "wintun.dll").write_bytes(z.read("wintun.dll"))
     xray_hash = hashlib.sha256((stage / "xray.exe").read_bytes()).hexdigest()
-    subprocess.run(["go", "build", "-trimpath", f"-ldflags=-s -w -H windowsgui -X main.xrayCoreHash={xray_hash}",
+    wintun_hash = hashlib.sha256((stage / "wintun.dll").read_bytes()).hexdigest()
+    subprocess.run(["go", "build", "-trimpath", f"-ldflags=-s -w -H windowsgui -X main.xrayCoreHash={xray_hash} -X main.xrayWintunHash={wintun_hash}",
                     "-o", str(stage / "NEXUS-Connect.exe"), "."], cwd=ROOT,
                    env={**os.environ, "CGO_ENABLED":"0", "GOOS":"windows", "GOARCH":"amd64"}, check=True)
     core = work / "core.zip"
@@ -80,7 +82,7 @@ with tempfile.TemporaryDirectory() as temp:
     licenses.mkdir()
     with ZipFile(xray) as z:
         for name in z.namelist():
-            if Path(name).name.lower() in ("license", "license.txt", "readme.md", "readme.txt") and not name.endswith("/"):
+            if Path(name).name.lower() in ("license", "license.txt", "license-wintun", "readme.md", "readme.txt") and not name.endswith("/"):
                 (licenses / ("xray-" + Path(name).name)).write_bytes(z.read(name))
     (licenses / "Xray-SOURCE.txt").write_text(f"Unmodified Xray-core {XRAY_TAG} (MPL-2.0). Source: https://github.com/XTLS/Xray-core/tree/{XRAY_TAG}\n", encoding="utf-8")
     if not any(p.name.lower().startswith("xray-license") for p in licenses.iterdir()):
