@@ -1,0 +1,19 @@
+# NEXUS Desktop: native Windows migration (draft)
+
+This is the first native WPF client for the current Go controller. It opens no browser or WebView2. It starts its own headless controller on loopback and uses the existing authenticated API. The old release remains unchanged. The local HTTP API is a transitional interface, not the intended privileged service boundary.
+
+Build on Windows with .NET 8 SDK:
+`dotnet publish native/Nexus.Desktop.csproj -c Release -r win-x64 --self-contained true -o out/native`
+
+Place the publish output alongside the existing NEXUS-Connect.exe, mihomo.exe, NexusSetup.iso and their notices. Launch NEXUS-Desktop.exe. The preview requests UAC at startup; production should use an unprivileged GUI plus a separately authorized service. Do not distribute as a verified security product.
+
+Current actions: import/list subscription nodes, restore saved node selection when the provider still returns it, check Windows, enable Hyper-V with explicit consent, select licensed Windows installation media, launch and stop the existing gateway/VM. A restart may be necessary; no automatic reboot. Guest apps and full Internet are not verified by gateway readiness.
+
+## Release gates
+
+- Native client build and launch on clean Windows 11 Pro/Enterprise with virtualization enabled; clear unsupported edition/firmware errors.
+- Provisioning job survives reboot; save server preference before reboot without leaking credentials. Official licensed OS media and explicit app install consent. Guest provisioning reports actual app installation, login readiness, and network test separately.
+- Replace loopback HTTP with authenticated local IPC and a Windows service; GUI close must not unexpectedly terminate networking. Explicit shutdown, recovery and rollback.
+- Verify no direct-route fallback from guest when upstream unavailable, DNS/IPv6 policy, host reboot, stale node and process crash. No status claims based solely on a running process.
+- Design server list, subscription overview, tray, latency measurements, connection diagnostics, workspace launcher and settings as separate native views. Avoid representing unmeasured latency or unverified locations.
+- Reproducible clean installer, dependency verification, code signing, and VM lifecycle tests. Do not replace existing release until tested.
