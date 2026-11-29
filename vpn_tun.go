@@ -181,7 +181,7 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  if decode(w,r,&body)!=nil{fail(w,400,errors.New("Неверный запрос TUN"));return}
  if body.Action=="state"{tunMu.Lock();defer tunMu.Unlock();send(w,200,tunStateLocked(owner));return}
  if !body.Consent{fail(w,403,errors.New("Подтвердите сетевую операцию"));return}
- if body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
+ if body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"&&body.Action!="validate-xray"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
  desktopLock.Lock();defer desktopLock.Unlock()
  tunMu.Lock();defer tunMu.Unlock()
  if body.Action=="disconnect"{
@@ -197,6 +197,7 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  ctx,cancel:=context.WithTimeout(r.Context(),60*time.Second);defer cancel()
  node,label,e:=resolveTunNode(ctx,root,body.SourceID,body.NodeID)
  if e!=nil{fail(w,400,e);return}
+ if body.Action=="validate-xray"{if e=validateXrayTun(ctx,root,node);e!=nil{fail(w,400,e);return};send(w,200,map[string]any{"valid":true,"active":false,"engine":"xray"});return}
  e=startTunLocked(ctx,root,owner,body.NodeID,label,node,body.Action=="validate")
  if e!=nil{fail(w,400,e);return}
  if body.Action=="validate"{send(w,200,map[string]any{"valid":true,"active":false});return}

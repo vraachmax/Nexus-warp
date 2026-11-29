@@ -7,3 +7,6 @@ Official references:
 https://www.happ.su/main/dev-docs/crypto-link
 https://www.happ.su/main/dev-docs/examples-of-links-and-parameters
 https://wiki.metacubex.one/en/config/proxies/transport/
+
+## Xray integration step
+Pinned stable Xray v26.10.31, archive digest recorded in package-desktop.py; executable hash embedded in the controller at build time. Native Xray TUN configs are generated from the same canonical catalog node, not provider routes. Installed smoke test validates XHTTP and HTTPUpgrade via `xray run -test -config`. Activation is deliberately gated: the packaged engine does not yet replace Mihomo at runtime. Source/license notice accompanies binaries. Reference: https://xtls.github.io/en/config/inbounds/tun.html and https://github.com/XTLS/Xray-core/tree/v26.10.31. No UI changes.

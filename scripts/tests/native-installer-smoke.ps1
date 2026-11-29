@@ -45,6 +45,9 @@ try {
         if ($row.Count -ne 1) { throw 'Transport catalog node mismatch' }
         $checked = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$entry[0].id;nodeID=$row[0].id;consent=$true}
         if ($checked.status -ne 200 -or !$checked.body.valid -or $checked.body.active) { throw "Packaged engine rejected $transport" }
+        $xrayChecked = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate-xray';sourceID=$entry[0].id;nodeID=$row[0].id;consent=$true}
+        if ($xrayChecked.status -ne 200 -or !$xrayChecked.body.valid -or $xrayChecked.body.active -or $xrayChecked.body.engine -ne 'xray') { throw "Packaged Xray rejected $transport" }
+        Write-Host "PASS: packaged Xray parses native TUN for $transport (no activation)"
         $deleted = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$entry[0].id;consent=$true}
         if ($deleted.status -ne 200) { throw 'Transport fixture cleanup failed' }
         Write-Host "PASS: packaged engine accepts $transport configuration (no network activation)"
