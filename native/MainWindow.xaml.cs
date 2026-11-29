@@ -133,6 +133,7 @@ public partial class MainWindow : Window
         SpaceNav.Tag = page == "space" ? "selected" : "";
         SettingsNav.Tag = page == "settings" ? "selected" : "";
         VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = !busy;
+        UpdatePowerAppearance();
     }
     private void AddSubscriptionClick(object sender, RoutedEventArgs e)
     {
@@ -168,6 +169,7 @@ public partial class MainWindow : Window
             VpnProfiles.Items.Add(item);
             if (item.Name == selected) VpnProfiles.SelectedItem = item;
         }
+        UpdatePowerAppearance();
         VpnHeadline.Text = "Подключение не проверено";
         foreach (var p in result.GetProperty("profiles").EnumerateArray()) if (Bool(p, "connected")) { VpnHeadline.Text = "Интерфейс активен"; break; }
         var diag = Str(result, "diagnostic");
@@ -202,15 +204,30 @@ public partial class MainWindow : Window
         if (VpnProfiles.SelectedItem is VpnProfile selected) await ToggleVpn(!selected.Connected);
         else { VpnDetailsPanel.IsExpanded = true; Notice.Text = "Выберите профиль WireGuard в правой колонке."; }
     });
+    private void UpdatePowerAppearance()
+    {
+        if (VpnPower is null || Nodes is null || VpnProfiles is null) return;
+        bool active = VpnProfiles.SelectedItem is VpnProfile profile && profile.Connected;
+        bool available = catalogAvailable || Nodes.Items.Count > 0 || VpnProfiles.Items.Count > 0;
+        VpnPower.Tag = active ? "active" : available ? "ready" : "idle";
+        VpnPower.ToolTip = active ? "Интерфейс активен; интернет не проверен" : available ? "Профиль доступен; подключение не подтверждено" : "Добавьте подписку или профиль";
+    }
+    private void SubscriptionPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (SubscriptionPlaceholder is not null && sender is System.Windows.Controls.PasswordBox box)
+            SubscriptionPlaceholder.Visibility = box.SecurePassword.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
     private void VpnSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (currentPage == "vpn" && VpnProfiles.SelectedItem is VpnProfile && Nodes is not null) Nodes.SelectedItem = null;
         if (SelectedVpn is not null) SelectedVpn.Text = VpnProfiles.SelectedItem is VpnProfile p ? p.Name : Nodes?.SelectedItem is Node selected ? selected.Label : "Выберите WireGuard";
+        UpdatePowerAppearance();
     }
     private void NodeSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (SelectedSpace is not null) SelectedSpace.Text = Nodes.SelectedItem is Node n ? n.Label : "Сервер не выбран";
         if (currentPage == "vpn" && Nodes.SelectedItem is Node node && SelectedVpn is not null) { if (VpnProfiles is not null) VpnProfiles.SelectedItem = null; SelectedVpn.Text = node.Label; }
+        UpdatePowerAppearance();
     }
     private void SearchChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
@@ -243,9 +260,11 @@ public partial class MainWindow : Window
     private async void ConnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(true));
     private async void DisconnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(false));
     private string catalogMode = "";
+    private bool catalogAvailable;
     private async Task LoadNodes()
     {
-        ServerSearch.Clear(); Nodes.Items.Clear(); NodeCount.Text = "0"; EmptyNodes.Visibility = Visibility.Visible; SavedHint.Text = "Загрузка списка серверов…";
+        catalogAvailable = false;
+        ServerSearch.Clear(); Nodes.Items.Clear(); UpdatePowerAppearance(); NodeCount.Text = "0"; EmptyNodes.Visibility = Visibility.Visible; SavedHint.Text = "Загрузка списка серверов…";
         catalogMode = "";
         var r = currentPage == "vpn"
             ? await Request("api/vpn-catalog", HttpMethod.Post, new { action = "import", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true })
@@ -261,6 +280,8 @@ public partial class MainWindow : Window
         }
         NodeCount.Text = Nodes.Items.Count.ToString();
         EmptyNodes.Visibility = Nodes.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        catalogAvailable = Nodes.Items.Count > 0;
+        UpdatePowerAppearance();
         SavedHint.Text = Nodes.SelectedItem is Node selected ? "Ранее выбранный сервер: " + selected.Label : "Выберите сервер из списка.";
         SubscriptionEntryPanel.Visibility = Visibility.Collapsed;
         var skipped = r.TryGetProperty("skippedByEngine", out var skippedValue) && skippedValue.TryGetInt32(out int nSkipped) ? nSkipped : 0;
@@ -360,7 +381,31 @@ public partial class MainWindow : Window
         var sampleEncoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
         sampleEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(sample));
         using (var file = File.Create(Path.Combine(directory, "vpn-design-fixture.png"))) sampleEncoder.Save(file);
+        if (!Equals(VpnPower.Tag, "ready")) throw new InvalidOperationException("Imported subscription should illuminate power without claiming connection");
+        VpnPower.ApplyTemplate();
+        if (VpnPower.Template.FindName("FocusRing", VpnPower) is not System.Windows.Shapes.Ellipse)
+            throw new InvalidOperationException("Power focus indicator must be circular");
+        SubscriptionEntryPanel.Visibility = Visibility.Visible;
+        Link.Clear();
+        Link.Focus();
+        ImportPanel.BringIntoView();
+        DesignSurface.UpdateLayout();
+        Link.ApplyTemplate();
+        if (Link.Template.FindName("InputBorder", Link) is not System.Windows.Controls.Border input || input.CornerRadius.TopLeft != 10)
+            throw new InvalidOperationException("Subscription input must have rounded border");
+        Link.Password = "visual-fixture";
+        if (SubscriptionPlaceholder.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Subscription placeholder overlaps input");
+        Link.Clear();
+        if (SubscriptionPlaceholder.Visibility != Visibility.Visible) throw new InvalidOperationException("Missing empty subscription placeholder");
+        var formImage = new System.Windows.Media.Imaging.RenderTargetBitmap(1536, 960, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        formImage.Render(DesignSurface);
+        var formEncoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        formEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(formImage));
+        using (var file = File.Create(Path.Combine(directory, "vpn-import-fixture.png"))) formEncoder.Save(file);
+        SubscriptionEntryPanel.Visibility = Visibility.Collapsed;
         Nodes.Items.Clear();
+        UpdatePowerAppearance();
+        if (!Equals(VpnPower.Tag, "idle")) throw new InvalidOperationException("Empty fixture should not illuminate power");
     }
     private void TitleDrag(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {

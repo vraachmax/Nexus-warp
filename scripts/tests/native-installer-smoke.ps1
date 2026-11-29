@@ -56,6 +56,7 @@ try {
         }
     }
     if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-design-fixture.png'))) { throw 'Missing populated list visual fixture' }
+    if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-import-fixture.png'))) { throw 'Missing expanded import visual fixture' }
     if ($layoutFailures.Count -gt 0) { throw ($layoutFailures -join '; ') }
     Write-Host 'PASS: default native layouts fit reference canvas'
     $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru

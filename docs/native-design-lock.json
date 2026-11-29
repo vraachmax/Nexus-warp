@@ -29,7 +29,12 @@
   "implementation_baseline": "f472f705b8289b213c642d6853ee2e2d22f75707",
   "release": "native-preview-f472f705b828",
   "locked_xaml_git_blobs": {
-    "native/MainWindow.xaml": "484bbb60faf1d19f13ec96a6272a1ca407b18657",
-    "native/App.xaml": "b93450df62651be3b39ceb6172323a4008495b4f"
+    "native/App.xaml": "a7d4f1bccb5b7efea9c4923acc32bbf6b06feeb3",
+    "native/MainWindow.xaml": "2cb9389944d7c0cf191e165a11061029ea1e6d27"
+  },
+  "authorized_correction": {
+    "date": "2026-11-30",
+    "scope": "settings icon, circular power, subscription field and arrows, window glyphs",
+    "parent": "bc4ae88e0e122c71331070654276ccb07ebc4580"
   }
 }
