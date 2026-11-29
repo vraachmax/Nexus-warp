@@ -44,7 +44,9 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8765", "local dashboard address (loopback only)")
 	openBrowser := flag.Bool("open-browser", true, "open the application window (Windows) or browser")
 	serviceAction := flag.String("service-action", "", "Windows controller service: run, install, stop, remove")
+	signalChild := flag.Int("signal-xray-child",0,"internal console signal helper")
 	flag.Parse()
+	if *signalChild != 0 { if signalXrayConsole(*signalChild)!=nil{os.Exit(2)};return }
 	if *serviceAction != "" {
 		if err := windowsServiceAction(*serviceAction); err != nil { log.Fatal(err) }
 		return

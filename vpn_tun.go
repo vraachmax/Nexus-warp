@@ -28,7 +28,7 @@ var currentTun *tunSession
 var tunNotice string
 
 type tunSession struct {
- owner,id,label,dir,controller,secret string
+ owner,id,label,dir,controller,secret,engine string
  cmd *exec.Cmd
  done chan struct{}
  started time.Time
@@ -76,6 +76,7 @@ func tunRequest(ctx context.Context,s *tunSession,method,path string,body []byte
  return io.ReadAll(io.LimitReader(resp.Body,65536))
 }
 func tunProbe(ctx context.Context,s *tunSession)(int,error){
+ if s.engine=="xray"{return xrayProbe(ctx,s)}
  q:=url.Values{"url":{"https://www.gstatic.com/generate_204"},"timeout":{"5000"}}
  data,e:=tunRequest(ctx,s,"GET","/proxies/Nexus%20tunnel/delay?"+q.Encode(),nil)
  if e!=nil{return 0,e}
@@ -90,20 +91,32 @@ func waitTunDown()bool{
 // Caller owns tunMu. API disables TUN before stopping process so engine has
 // a chance to undo routes/DNS. Force termination is a bounded fallback.
 func stopTunLocked(s *tunSession)error{
- ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
- _,_ = tunRequest(ctx,s,"PATCH","/configs",[]byte(`{"tun":{"enable":false}}`))
- cancel()
- _=s.cmd.Process.Kill()
+ graceful:=false
+ if s.engine=="xray"{
+  select{case <-s.done:graceful=true;default:
+   if signalXrayProcess(s.cmd.Process.Pid)==nil{
+    select{case <-s.done:graceful=true;case <-time.After(12*time.Second):}
+   }
+  }
+ }else{
+  ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second)
+  _,e:=tunRequest(ctx,s,"PATCH","/configs",[]byte(`{"tun":{"enable":false}}`))
+  cancel();graceful=e==nil
+ }
+ if s.engine!="xray"||!graceful{_ = s.cmd.Process.Kill()}
  select{case <-s.done:case <-time.After(5*time.Second):return errors.New("Движок не остановился; требуется диагностика")}
  if currentTun==s{currentTun=nil}
  if !waitTunDown(){tunNotice="Адаптер остался активен; требуется диагностика Windows";return errors.New(tunNotice)}
  tunNotice="Туннель остановлен; обычная сеть может быть доступна"
+ if !graceful{tunNotice="Движок принудительно остановлен. Проверьте маршруты и DNS Windows."}
  return nil
 }
-func startTunLocked(ctx context.Context,root,owner,id,label string,node map[string]any,validateOnly bool)error{
+func startTunLocked(ctx context.Context,root,owner,id,label string,node map[string]any,validateOnly bool,engine string)error{
  if runtime.GOOS!="windows"{return errors.New("TUN требует Windows")}
  if currentTun!=nil||tunAdapterUp(){return errors.New("Сначала отключите текущий TUN или оставшийся адаптер")}
- core,e:=verifiedTunCore();if e!=nil{return e}
+ var core string;var e error
+ if engine=="xray"{core,e=verifiedXrayCore()}else if engine=="mihomo"{core,e=verifiedTunCore()}else{return errors.New("Неизвестный сетевой движок")}
+ if e!=nil{return e}
  if e=os.MkdirAll(root,0700);e!=nil{return errors.New("Не удалось подготовить каталог TUN")}
  dir,e:=os.MkdirTemp(root,"tun-");if e!=nil{return errors.New("Не удалось подготовить каталог TUN")}
  owned:=true
@@ -111,16 +124,20 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
  lease,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{return e}
  defer lease.Close()
  var token [32]byte;if _,e=rand.Read(token[:]);e!=nil{return e}
- s:=&tunSession{owner:owner,id:id,label:label,dir:dir,controller:lease.Addr().String(),secret:hex.EncodeToString(token[:]),done:make(chan struct{})}
- config,e:=tunConfig(node,s.controller,s.secret);if e!=nil{return e}
+ s:=&tunSession{owner:owner,id:id,label:label,dir:dir,controller:lease.Addr().String(),secret:hex.EncodeToString(token[:]),done:make(chan struct{}),engine:engine}
+ var config []byte
+ if engine=="xray"{config,e=xrayConfig(node,lease.Addr().(*net.TCPAddr).Port,s.secret)}else{config,e=tunConfig(node,s.controller,s.secret)}
+ if e!=nil{return e}
  path:=filepath.Join(dir,"config.json")
  if os.WriteFile(path,config,0600)!=nil{return errors.New("Не удалось создать конфигурацию TUN")}
  defer clear(config)
  // -t parses config without enabling the adapter.
- if exec.CommandContext(ctx,core,"-t","-d",dir,"-f",path).Run()!=nil{return errors.New("Mihomo отклонил конфигурацию TUN")}
+ var check *exec.Cmd
+ if engine=="xray"{check=exec.CommandContext(ctx,core,"run","-test","-config",path);check.Dir=dir}else{check=exec.CommandContext(ctx,core,"-t","-d",dir,"-f",path)}
+ if check.Run()!=nil{return errors.New("Выбранный движок отклонил конфигурацию TUN")}
  if validateOnly{return nil}
  lease.Close()
- s.cmd=exec.Command(core,"-d",dir,"-f",path)
+ if engine=="xray"{s.cmd=exec.Command(core,"run","-config",path);s.cmd.Dir=filepath.Dir(core);prepareXrayProcess(s.cmd)}else{s.cmd=exec.Command(core,"-d",dir,"-f",path)}
  if e=s.cmd.Start();e!=nil{return errors.New("Не удалось запустить сетевой движок")}
  release,e:=bindGateway(s.cmd.Process.Pid)
  if e!=nil{_ = s.cmd.Process.Kill();_ = s.cmd.Wait();return errors.New("Не удалось привязать движок к службе Windows")}
@@ -150,7 +167,7 @@ func tunStateLocked(owner string)map[string]any{
  select{case <-s.done:return state;default:}
  if s.owner!=owner{state["occupied"]=true;state["notice"]="VPN запущен другим авторизованным аккаунтом";return state}
  state["active"]=tunAdapterUp()&&!s.started.IsZero()
- state["nodeID"]=s.id;state["label"]=s.label;state["delay"]=s.delay
+ state["nodeID"]=s.id;state["label"]=s.label;state["delay"]=s.delay;state["engine"]=s.engine
  if !s.started.IsZero(){state["seconds"]=int(time.Since(s.started).Seconds())}
  if state["active"]==false{state["notice"]="Движок запущен, но адаптер не подтверждён. Отключите туннель и проверьте сеть."}
  return state
@@ -181,7 +198,7 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  if decode(w,r,&body)!=nil{fail(w,400,errors.New("Неверный запрос TUN"));return}
  if body.Action=="state"{tunMu.Lock();defer tunMu.Unlock();send(w,200,tunStateLocked(owner));return}
  if !body.Consent{fail(w,403,errors.New("Подтвердите сетевую операцию"));return}
- if body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"&&body.Action!="validate-xray"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
+ if body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"&&body.Action!="validate-xray"&&body.Action!="validate-auto"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
  desktopLock.Lock();defer desktopLock.Unlock()
  tunMu.Lock();defer tunMu.Unlock()
  if body.Action=="disconnect"{
@@ -198,8 +215,13 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  node,label,e:=resolveTunNode(ctx,root,body.SourceID,body.NodeID)
  if e!=nil{fail(w,400,e);return}
  if body.Action=="validate-xray"{if e=validateXrayTun(ctx,root,node);e!=nil{fail(w,400,e);return};send(w,200,map[string]any{"valid":true,"active":false,"engine":"xray"});return}
- e=startTunLocked(ctx,root,owner,body.NodeID,label,node,body.Action=="validate")
+ engine:=selectTunEngine(node)
+ // Explicit validate remains the Mihomo compatibility check; auto uses
+ // exactly the same selector and generated config as the connect action.
+ if body.Action=="validate"{engine="mihomo"}
+ checkOnly:=body.Action=="validate"||body.Action=="validate-auto"
+ e=startTunLocked(ctx,root,owner,body.NodeID,label,node,checkOnly,engine)
  if e!=nil{fail(w,400,e);return}
- if body.Action=="validate"{send(w,200,map[string]any{"valid":true,"active":false});return}
+ if checkOnly{send(w,200,map[string]any{"valid":true,"active":false,"engine":engine});return}
  send(w,200,tunStateLocked(owner))
 }

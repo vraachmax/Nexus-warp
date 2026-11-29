@@ -35,6 +35,9 @@ try {
     $tunCheck = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$catalogID;nodeID=$catalog.body.nodes[0].id;consent=$true}
     if ($tunCheck.status -ne 200 -or !$tunCheck.body.valid -or $tunCheck.body.active) { throw "Packaged Mihomo TUN config validation failed: $($tunCheck.status)" }
     Write-Host "PASS: packaged Mihomo parses generated TUN config without activating network"
+    if ($catalog.body.nodes[0].engine -ne "xray") { throw "VLESS auto engine mismatch" }
+    $auto = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate-auto';sourceID=$catalogID;nodeID=$catalog.body.nodes[0].id;consent=$true}
+    if ($auto.status -ne 200 -or $auto.body.engine -ne "xray" -or !$auto.body.valid -or $auto.body.active) { throw "Automatic Xray runtime configuration validation failed" }
     foreach ($transport in @('xhttp','httpupgrade')) {
         $transportLink = "vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls&type=$transport&path=%2Fvpn"
         $added = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$transportLink;consent=$true}
@@ -52,6 +55,16 @@ try {
         if ($deleted.status -ne 200) { throw 'Transport fixture cleanup failed' }
         Write-Host "PASS: packaged engine accepts $transport configuration (no network activation)"
     }
+    $ssLink = 'ss://aes-256-gcm:test-password@example.com:8388#AutoMihomo'
+    $ss = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$ssLink;consent=$true}
+    if ($ss.status -ne 200) { throw 'Mihomo fixture import failed' }
+    $ssRow = @($ss.body.nodes | Where-Object { $_.protocol -eq 'ss' })
+    if ($ssRow.Count -ne 1 -or $ssRow[0].engine -ne 'mihomo') { throw 'SS auto engine mismatch' }
+    $ssCheck = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate-auto';sourceID=$ssRow[0].sourceID;nodeID=$ssRow[0].id;consent=$true}
+    if ($ssCheck.status -ne 200 -or $ssCheck.body.engine -ne 'mihomo' -or $ssCheck.body.active) { throw 'Automatic Mihomo runtime config validation failed' }
+    $ssRemoved = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$ssRow[0].sourceID;consent=$true}
+    if ($ssRemoved.status -ne 200) { throw 'Mihomo fixture cleanup failed' }
+    Write-Host 'PASS: automatic per-node Xray/Mihomo selection and installed runtime config validation'
     $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
     if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
     $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}

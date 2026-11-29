@@ -184,7 +184,7 @@ public partial class MainWindow : Window
     {
         bool wasTun = tunActive || tunNodeId.Length > 0;
         tunActive = Bool(state,"active"); tunNodeId = Str(state,"nodeID");
-        if (tunActive) { VpnHeadline.Text = "TUN активен"; SelectedVpn.Text = Str(state,"label"); }
+        if (tunActive) { VpnHeadline.Text = Str(state,"engine") == "xray" ? "Xray TUN активен" : "Mihomo TUN активен"; SelectedVpn.Text = Str(state,"label"); }
         else if (Bool(state,"occupied")) VpnHeadline.Text = "VPN занят";
         else if (Bool(state,"adapter")) VpnHeadline.Text = "Требуется диагностика";
         else if (wasTun) VpnHeadline.Text = "TUN остановлен";
@@ -272,7 +272,7 @@ public partial class MainWindow : Window
     private void NodeSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (SelectedSpace is not null) SelectedSpace.Text = Nodes.SelectedItem is Node n ? n.Label : "Сервер не выбран";
-        if (currentPage == "vpn" && Nodes.SelectedItem is Node node && SelectedVpn is not null) { if (!applyingCatalog) vpnCatalogSelection = node.Id; if (VpnProfiles is not null) VpnProfiles.SelectedItem = null; SelectedVpn.Text = node.Label; }
+        if (currentPage == "vpn" && Nodes.SelectedItem is Node node && SelectedVpn is not null) { if (!applyingCatalog) { vpnCatalogSelection = node.Id; if (vpnEnginesByNode.TryGetValue(node.Id, out var engine)) Notice.Text = engine == "xray" ? "Движок: Xray (авто)" : engine == "mihomo" ? "Движок: Mihomo (авто)" : "Движок определяется при подключении"; } if (VpnProfiles is not null) VpnProfiles.SelectedItem = null; SelectedVpn.Text = node.Label; }
         UpdatePowerAppearance();
     }
     private void SearchChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
@@ -308,6 +308,7 @@ public partial class MainWindow : Window
     private string catalogMode = "";
     private string vpnCatalogSelection = "";
     private readonly System.Collections.Generic.Dictionary<string,string> vpnSourcesByNode = new();
+    private readonly System.Collections.Generic.Dictionary<string,string> vpnEnginesByNode = new();
     private JsonElement savedVpnSources;
     private bool applyingCatalog;
     private bool catalogAvailable;
@@ -318,12 +319,12 @@ public partial class MainWindow : Window
         try
         {
             catalogMode = "vpn";
-            vpnSourcesByNode.Clear();
+            vpnSourcesByNode.Clear(); vpnEnginesByNode.Clear();
             ServerSearch.Clear(); Nodes.Items.Clear();
             foreach (var n in r.GetProperty("nodes").EnumerateArray())
             {
                 var item = new Node(Str(n,"id"),Str(n,"label"));
-                vpnSourcesByNode[item.Id] = Str(n,"sourceID");
+                vpnSourcesByNode[item.Id] = Str(n,"sourceID"); vpnEnginesByNode[item.Id] = Str(n,"engine");
                 Nodes.Items.Add(item);
                 if (item.Id == selected) Nodes.SelectedItem = item;
             }

@@ -8,6 +8,9 @@ import (
  "errors"
  "io"
  "net"
+ "net/http"
+ "net/url"
+ "time"
  "os"
  "os/exec"
  "path/filepath"
@@ -96,10 +99,16 @@ func xrayOutbound(n map[string]any)(map[string]any,error){
  return out,nil
 }
 
-// Native Xray TUN configuration. Validation does not activate the interface.
-// Runtime activation intentionally remains gated until route restoration and
-// process shutdown are tested on a disposable Windows host.
-func xrayTunConfig(n map[string]any)([]byte,error){
+// Select from canonical parameters, not from provider labels or untrusted hints.
+// Xray is preferred for the supported VLESS/Trojan subset. Explicit UDP
+// disabling cannot currently be represented by this Xray adapter.
+func selectTunEngine(n map[string]any)string{
+ if n["udp"]==false{return "mihomo"}
+ if _,e:=xrayOutbound(n);e==nil{return "xray"}
+ return "mihomo"
+}
+func xrayTunConfig(n map[string]any)([]byte,error){return xrayConfig(n,0,"")}
+func xrayConfig(n map[string]any,probePort int,secret string)([]byte,error){
  out,e:=xrayOutbound(n);if e!=nil{return nil,e}
  settings:=map[string]any{
   "name":tunDevice,"desc":"NEXUS","mtu":1500,
@@ -108,10 +117,16 @@ func xrayTunConfig(n map[string]any)([]byte,error){
   "autoSystemRoutingTable":[]string{"0.0.0.0/0","::/0"},
   "autoOutboundsInterface":"auto","autoSystemWfpBlockLeak":[]string{"dns","misconfigtun"},
  }
+ in:=[]any{map[string]any{"tag":"nexus-tun","protocol":"tun","settings":settings}}
+ tags:=[]string{"nexus-tun"}
+ if probePort!=0{
+  if probePort<1||probePort>65535||len(secret)!=64{return nil,errXrayUnsupported}
+  in=append(in,map[string]any{"tag":"nexus-probe","listen":"127.0.0.1","port":probePort,"protocol":"http","settings":map[string]any{"accounts":[]any{map[string]string{"user":"nexus","pass":secret}}}})
+  tags=append(tags,"nexus-probe")
+ }
  return json.Marshal(map[string]any{"log":map[string]string{"loglevel":"none"},
-  "inbounds":[]any{map[string]any{"tag":"nexus-tun","protocol":"tun","settings":settings}},
-  "outbounds":[]any{out},
-  "routing":map[string]any{"rules":[]any{map[string]any{"type":"field","inboundTag":[]string{"nexus-tun"},"outboundTag":"nexus-out"}}},
+  "inbounds":in,"outbounds":[]any{out},
+  "routing":map[string]any{"rules":[]any{map[string]any{"type":"field","inboundTag":tags,"outboundTag":"nexus-out"}}},
  })
 }
 func validateXrayTun(ctx context.Context,root string,n map[string]any)error{
@@ -127,4 +142,20 @@ func validateXrayTun(ctx context.Context,root string,n map[string]any)error{
  cmd.Dir=dir
  if cmd.Run()!=nil{return errors.New("Xray отклонил конфигурацию TUN")}
  return nil
+}
+
+// The probe is explicitly routed through the sole configured outbound.
+// It is evidence of proxy HTTPS connectivity, not full Windows route coverage.
+func xrayProbe(ctx context.Context,s *tunSession)(int,error){
+ proxy:=&url.URL{Scheme:"http",Host:s.controller,User:url.UserPassword("nexus",s.secret)}
+ tr:=&http.Transport{Proxy:http.ProxyURL(proxy),DisableKeepAlives:true}
+ defer tr.CloseIdleConnections()
+ client:=&http.Client{Transport:tr,Timeout:8*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+ req,e:=http.NewRequestWithContext(ctx,"GET","https://www.gstatic.com/generate_204",nil);if e!=nil{return 0,e}
+ start:=time.Now()
+ resp,e:=client.Do(req);if e!=nil{return 0,errors.New("Xray: HTTPS через выбранный узел недоступен")}
+ defer resp.Body.Close()
+ if resp.StatusCode!=204{return 0,errors.New("Xray: проверка HTTPS не подтверждена")}
+ delay:=int(time.Since(start).Milliseconds());if delay<1{delay=1}
+ return delay,nil
 }

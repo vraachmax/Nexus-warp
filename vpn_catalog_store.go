@@ -115,7 +115,8 @@ func (d savedCatalog)public()map[string]any{
   for _,r:=range s.Rows{
    if seen[r["id"]]{continue}
    seen[r["id"]]=true
-   rows=append(rows,map[string]string{"id":r["id"],"label":r["label"],"protocol":r["protocol"],"sourceID":s.ID})
+   engine:=r["engine"];if engine!="xray"&&engine!="mihomo"{engine="auto"}
+   rows=append(rows,map[string]string{"id":r["id"],"label":r["label"],"protocol":r["protocol"],"sourceID":s.ID,"engine":engine})
   }
  }
  return map[string]any{"nodes":rows,"sources":sources,"skippedByEngine":skipped,"connected":false,"summary":fmt.Sprintf("Подписок: %d · серверов: %d",len(sources),len(rows))}

@@ -62,7 +62,7 @@ func catalogNodes(lines []string) (map[string]map[string]any, []map[string]strin
 			if len(runes) > 100 { name = string(runes[:100]) }
 			if name != "" { label = name + " · " + label }
 		}
-		choices = append(choices, map[string]string{"id":id, "label":label, "protocol":fmt.Sprint(n["type"])})
+		choices = append(choices, map[string]string{"id":id, "label":label, "protocol":fmt.Sprint(n["type"]),"engine":selectTunEngine(n)})
 	}
 	return nodes, choices, skipped
 }
