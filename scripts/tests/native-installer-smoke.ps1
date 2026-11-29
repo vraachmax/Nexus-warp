@@ -70,8 +70,22 @@ try {
     $cryptKeyAgain = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='crypt-key';consent=$true}
     if ($cryptKeyAgain.body.publicKey -ne $cryptKey.body.publicKey) { throw 'NEXUS Crypt key changed' }
     $cryptFixture = 'vless://12345678-1234-1234-1234-123456789abc@example.com:8443?security=tls#CryptSmoke'
-    $token = ($cryptFixture | go run ./cmd/nexus-crypt -recipient $cryptKey.body.publicKey -days 1)
-    if ($LASTEXITCODE -ne 0 -or $token -notlike 'nexus://crypt1/*') { throw 'NEXUS Crypt issuance failed' }
+    $issuerDir = Join-Path $env:RUNNER_TEMP ('nexus-issuer-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $issuerDir | Out-Null
+    try {
+        $issuer = Join-Path $issuerDir 'issuer.exe'
+        go build -o $issuer ./cmd/nexus-crypt
+        if ($LASTEXITCODE -ne 0) { throw 'Issuer build failed' }
+        $inputFile = Join-Path $issuerDir 'input.txt'
+        $outputFile = Join-Path $issuerDir 'output.txt'
+        $errFile = Join-Path $issuerDir 'error.txt'
+        [IO.File]::WriteAllText($inputFile, $cryptFixture, (New-Object Text.UTF8Encoding($false)))
+        $issuerArgs = @('-recipient', $cryptKey.body.publicKey, '-days', '1')
+        $issueProcess = Start-Process -FilePath $issuer -ArgumentList $issuerArgs -RedirectStandardInput $inputFile -RedirectStandardOutput $outputFile -RedirectStandardError $errFile -Wait -PassThru
+        if ($issueProcess.ExitCode -ne 0) { throw 'NEXUS Crypt issuer rejected fixture' }
+        $token = [IO.File]::ReadAllText($outputFile).Trim()
+    } finally { Remove-Item -LiteralPath $issuerDir -Recurse -Force }
+    if ($token -notlike 'nexus://crypt1/*') { throw 'NEXUS Crypt issuance failed' }
     $encrypted = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$token;consent=$true}
     if ($encrypted.status -ne 200) { throw 'NEXUS Crypt import failed' }
     $cryptSource = @($encrypted.body.sources | Where-Object {$_.label -eq 'NEXUS Crypt'})
