@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"unicode"
 	"nexus-connect/internal/vpnhub"
@@ -95,6 +96,7 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
    if src==nil{fail(w,404,errors.New("Подписка не найдена"));return}
    link,device=src.Link,src.DeviceID
   }
+  if device && os.MkdirAll(root,0700)!=nil {fail(w,500,errCatalogStore);return}
   normalized,_,choices,skipped,e:=loadNodeCatalog(r.Context(),root,link,device)
   if e!=nil{fail(w,400,e);return}
   if e=data.upsert(normalized,device,choices,skipped);e!=nil{fail(w,400,e);return}

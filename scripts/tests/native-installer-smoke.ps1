@@ -5,7 +5,7 @@ $serviceName = 'NexusNativeController'
 $installDir = Join-Path $env:ProgramFiles 'NEXUS Native'
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Unexpected existing NEXUS service on clean test runner' }
 function Invoke-Controller([string]$Path,[string]$Method,[object]$Body) {
-    $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'NexusNativeController.v1', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous)
+    $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'NexusNativeController.v1', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Identification)
     try {
         $pipe.Connect(10000)
         $utf8 = New-Object Text.UTF8Encoding($false)

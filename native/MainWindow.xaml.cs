@@ -302,7 +302,7 @@ public partial class MainWindow : Window
         foreach (var source in savedVpnSources.EnumerateArray())
         {
             string id = Str(source,"id"), label = Str(source,"label");
-            var group = new System.Windows.Controls.MenuItem { Header = label + " · " + id.Substring(0,6) };
+            var group = new System.Windows.Controls.MenuItem { Header = label + " · " + id.Substring(0, Math.Min(6,id.Length)) };
             var refresh = new System.Windows.Controls.MenuItem { Header = "Обновить подписку" };
             refresh.Click += async (_,_) => await Run(async () => {
                 var result = await Request("api/vpn-catalog", HttpMethod.Post, new { action = "refresh", sourceID = id, consent = true });
