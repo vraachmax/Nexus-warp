@@ -42,6 +42,8 @@ func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
  defer f.Close()
  logger:=log.New(f,"",log.LstdFlags|log.LUTC)
  logger.Print("controller starting")
+ recoverTun(a.Root)
+ if recoveryNotice!=""{logger.Print(recoveryNotice)}
  // Create the first pipe before reporting readiness. An existing pipe is a failure.
  first,err:=newControllerPipe(true)
  if err!=nil{logger.Print("IPC initialization failed");return false,3}

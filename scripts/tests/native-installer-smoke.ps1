@@ -65,6 +65,10 @@ try {
     $ssRemoved = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$ssRow[0].sourceID;consent=$true}
     if ($ssRemoved.status -ne 200) { throw 'Mihomo fixture cleanup failed' }
     Write-Host 'PASS: automatic per-node Xray/Mihomo selection and installed runtime config validation'
+    $cryptKey = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='crypt-key';consent=$true}
+    if ($cryptKey.status -ne 200 -or $cryptKey.body.publicKey.Length -ne 43) { throw 'NEXUS Crypt public key failed' }
+    $cryptKeyAgain = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='crypt-key';consent=$true}
+    if ($cryptKeyAgain.body.publicKey -ne $cryptKey.body.publicKey) { throw 'NEXUS Crypt key changed' }
     $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
     if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
     $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}
