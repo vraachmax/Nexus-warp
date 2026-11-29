@@ -39,7 +39,7 @@ try {
     $capture = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -ArgumentList @('--capture-ui',('"' + $screens + '"')) -PassThru
     if (!$capture.WaitForExit(30000)) { $capture.Kill(); throw 'WPF capture timed out' }
     if ($capture.ExitCode -ne 0) { throw 'WPF capture failed' }
-    foreach ($screen in @('vpn.png','space.png','settings.png')) {
+    foreach ($screen in @('vpn.png','space.png','settings.png','vpn-fit.png','space-fit.png','settings-fit.png')) {
         if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing WPF screen $screen" }
     }
     $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru

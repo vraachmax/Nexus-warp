@@ -31,3 +31,6 @@ The default UI now permits browsing and input before elevation. The first contro
 
 ## Approved reference design
 The native screens implement the cyan graphite two-column reference with a traced vector version of the supplied NEXUS brand (white wordmark for dark surfaces), gradients, a power control and layered workspace illustration. UI captures remain actual WPF renders. Server names, state, and counts are sourced from the controller; unavailable metrics, subscription plan, installed app checks, and leak protection are not fabricated. AI server selection opens the shared catalog on demand. The current reference is a visual target, not proof of exact pixel equality or of features scheduled for 0.7–1.0.
+
+## Reference fidelity pass
+The entire design uses a 1536×960 logical WPF canvas fitted uniformly to the available client area rather than shrinking columns independently. Actual native screenshots are captured at canonical resolution and at the fitted window size. At compact sizes controls scale proportionally, with no fabricated server rows or connection stats. Settings use a wider right column. Remaining unsupported product features are not simulated as live controls.

@@ -79,6 +79,8 @@ public partial class MainWindow : Window
     private void ShowPage(string page)
     {
         currentPage = page;
+        MainColumn.Width = new GridLength(page == "settings" ? 57 : 65.6, GridUnitType.Star);
+        SideColumn.Width = new GridLength(page == "settings" ? 43 : 34.4, GridUnitType.Star);
         PageTitle.Text = page == "vpn" ? "VPN Hub" : page == "space" ? "AI Space" : "Настройки";
         chooseSpaceServer = false;
         CatalogPanel.Visibility = ImportPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
@@ -167,6 +169,7 @@ public partial class MainWindow : Window
         if (Nodes is null) return;
         string query = ServerSearch.Text.Trim();
         Nodes.Items.Filter = item => item is Node n && n.Label.Contains(query, StringComparison.OrdinalIgnoreCase);
+        EmptyNodes.Visibility = Nodes.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
     private void AutoStartClick(object sender, RoutedEventArgs e)
     {
@@ -183,7 +186,7 @@ public partial class MainWindow : Window
     private async void DisconnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(false));
     private async Task LoadNodes()
     {
-        ServerSearch.Clear(); Nodes.Items.Clear(); NodeCount.Text = "0"; SavedHint.Text = "Загрузка списка серверов…";
+        ServerSearch.Clear(); Nodes.Items.Clear(); NodeCount.Text = "0"; EmptyNodes.Visibility = Visibility.Visible; SavedHint.Text = "Загрузка списка серверов…";
         var r = await Api(new { action = "nodes", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
         previousId = Str(r, "saved");
         Nodes.Items.Clear();
@@ -194,6 +197,7 @@ public partial class MainWindow : Window
             if (item.Id == previousId) Nodes.SelectedItem = item;
         }
         NodeCount.Text = Nodes.Items.Count.ToString();
+        EmptyNodes.Visibility = Nodes.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         SavedHint.Text = Nodes.SelectedItem is Node selected ? "Ранее выбранный сервер: " + selected.Label : "Выберите сервер из списка.";
         Notice.Text = "Список загружен. Подключение ещё не проверено.";
     }
@@ -243,15 +247,19 @@ public partial class MainWindow : Window
         foreach (string page in new[] { "vpn", "space", "settings" })
         {
             ShowPage(page);
-            RootLayout.UpdateLayout();
-            int width = (int)Math.Ceiling(RootLayout.ActualWidth), height = (int)Math.Ceiling(RootLayout.ActualHeight);
-            if (width < 1 || height < 1) throw new InvalidOperationException("No WPF layout");
+            DesignSurface.UpdateLayout();
+            int width = (int)Math.Ceiling(DesignSurface.ActualWidth), height = (int)Math.Ceiling(DesignSurface.ActualHeight);
+            if (width != 1536 || height != 960) throw new InvalidOperationException("Unexpected reference canvas size");
             var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            bitmap.Render(RootLayout);
+            bitmap.Render(DesignSurface);
             var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
             encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
-            using var file = File.Create(Path.Combine(directory, page + ".png"));
-            encoder.Save(file);
+            using (var file = File.Create(Path.Combine(directory, page + ".png"))) encoder.Save(file);
+            var fitted = new System.Windows.Media.Imaging.RenderTargetBitmap((int)Math.Ceiling(RootLayout.ActualWidth), (int)Math.Ceiling(RootLayout.ActualHeight), 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            fitted.Render(RootLayout);
+            var fitEncoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            fitEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(fitted));
+            using (var file = File.Create(Path.Combine(directory, page + "-fit.png"))) fitEncoder.Save(file);
         }
     }
     private void OnClosing(object? sender, CancelEventArgs e)
