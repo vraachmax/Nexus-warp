@@ -28,3 +28,6 @@ The current native build requires Setup.exe. The WPF GUI connects to the SCM-man
 
 ## Native UI refresh
 The default UI now permits browsing and input before elevation. The first controller operation requests a UAC session; navigation alone does not. The application displays an honest interface state and separate HTTPS catalog and WireGuard controls. Build captures actual WPF visual trees as PNGs during Windows smoke tests. A push to the dedicated v2 branch publishes an unsigned prerelease to GitHub Releases only after all native CI gates pass. This is not a production release or evidence of real subscription compatibility.
+
+## Approved reference design
+The native screens implement the cyan graphite two-column reference with a traced vector version of the supplied NEXUS brand (white wordmark for dark surfaces), gradients, a power control and layered workspace illustration. UI captures remain actual WPF renders. Server names, state, and counts are sourced from the controller; unavailable metrics, subscription plan, installed app checks, and leak protection are not fabricated. AI server selection opens the shared catalog on demand. The current reference is a visual target, not proof of exact pixel equality or of features scheduled for 0.7–1.0.

@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private string previousId = "";
     private bool busy, prepared, hyperv, admin, ready;
     private string currentPage = "vpn";
+    private bool chooseSpaceServer;
     private string spaceStatus = "Состояние пространства не проверено";
     private sealed record VpnProfile(string Name, string Label, bool Connected);
     private sealed record Node(string Id, string Label);
@@ -70,6 +71,7 @@ public partial class MainWindow : Window
         DiskState.Text = prepared ? "Постоянный диск существует" : "Требуется создание";
         SessionState.Text = Bool(state, "saved") ? "Есть сохранённая подписка" : "Сохранённая подписка отсутствует";
         DiagnosticState.Text = HostState.Text;
+        SpaceActivity.Text = "Последняя проверка: " + DateTime.Now.ToString("HH:mm:ss") + " · " + GatewayState.Text;
         if (currentPage == "space") WorkspaceState.Text = spaceStatus;
         if (Bool(state, "saved") && Nodes.Items.Count == 0) SavedHint.Text = "Есть сохранённая подписка. Нажмите «Загрузить серверы», чтобы восстановить выбор.";
         var notice = Str(state, "notice"); if (notice.Length > 0) Notice.Text = notice;
@@ -78,7 +80,9 @@ public partial class MainWindow : Window
     {
         currentPage = page;
         PageTitle.Text = page == "vpn" ? "VPN Hub" : page == "space" ? "AI Space" : "Настройки";
-        CatalogPanel.Visibility = ImportPanel.Visibility = page == "settings" ? Visibility.Collapsed : Visibility.Visible;
+        chooseSpaceServer = false;
+        CatalogPanel.Visibility = ImportPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
+        SpaceActivityPanel.Visibility = page == "space" ? Visibility.Visible : Visibility.Collapsed;
         VpnDetailsPanel.Visibility = ActivityPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
         AppsPanel.Visibility = SessionPanel.Visibility = page == "space" ? Visibility.Visible : Visibility.Collapsed;
         DiagnosticsPanel.Visibility = page == "settings" ? Visibility.Visible : Visibility.Collapsed;
@@ -90,6 +94,11 @@ public partial class MainWindow : Window
         SpaceNav.Tag = page == "space" ? "selected" : "";
         SettingsNav.Tag = page == "settings" ? "selected" : "";
         VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = !busy;
+    }
+    private void ChooseSpaceServerClick(object sender, RoutedEventArgs e)
+    {
+        chooseSpaceServer = !chooseSpaceServer;
+        CatalogPanel.Visibility = ImportPanel.Visibility = chooseSpaceServer ? Visibility.Visible : Visibility.Collapsed;
     }
     private void VpnNavClick(object sender, RoutedEventArgs e) => ShowPage("vpn");
     private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); if (controller.IsAuthorized) await Run(Refresh); }
@@ -209,8 +218,9 @@ public partial class MainWindow : Window
         }
         if (Nodes.SelectedItem is not Node chosen)
         {
+            chooseSpaceServer = true; CatalogPanel.Visibility = ImportPanel.Visibility = Visibility.Visible;
             await LoadNodes();
-            if (Nodes.SelectedItem is not Node) { Notice.Text = "Выберите сервер и повторите запуск."; return; }
+            if (Nodes.SelectedItem is not Node) { chooseSpaceServer = true; CatalogPanel.Visibility = ImportPanel.Visibility = Visibility.Visible; Notice.Text = "Выберите сервер и повторите запуск."; return; }
             chosen = (Node)Nodes.SelectedItem;
         }
         if (!prepared && !File.Exists(ImagePath.Text)) { Notice.Text = "Для первого запуска выберите официальный образ Windows ISO или подготовленный VHDX."; return; }
