@@ -34,3 +34,6 @@ The native screens implement the cyan graphite two-column reference with a trace
 
 ## Reference fidelity pass
 The entire design uses a 1536×960 logical WPF canvas fitted uniformly to the available client area rather than shrinking columns independently. Actual native screenshots are captured at canonical resolution and at the fitted window size. At compact sizes controls scale proportionally, with no fabricated server rows or connection stats. Settings use a wider right column. Remaining unsupported product features are not simulated as live controls.
+
+## Reference detail pass
+The WPF design now includes native frameless window controls, a uniform 1536×960 design surface, separate radial hero and card gradients, traced decorative app glyphs from the approved reference (not official brand asset files), compact settings and collapsed advanced setup controls. An installed-app capture emits card geometry as JSON in addition to screenshots at both sizes. The empty-state and unverified labels remain intentionally different from the reference's fictional active account, servers and successful security metrics. No screenshot is used as a fake UI background.

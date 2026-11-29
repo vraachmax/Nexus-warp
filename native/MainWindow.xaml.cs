@@ -84,6 +84,7 @@ public partial class MainWindow : Window
         SideColumn.Width = new GridLength(page == "settings" ? 43 : page == "space" ? 32.8 : 34.4, GridUnitType.Star);
         PageTitle.Text = page == "vpn" ? "VPN Hub" : page == "space" ? "AI Space" : "Настройки";
         chooseSpaceServer = false;
+        PageScroll.ScrollToTop();
         CatalogPanel.Visibility = ImportPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
         SpaceActivityPanel.Visibility = page == "space" ? Visibility.Visible : Visibility.Collapsed;
         VpnDetailsPanel.Visibility = ActivityPanel.Visibility = page == "vpn" ? Visibility.Visible : Visibility.Collapsed;
@@ -98,6 +99,13 @@ public partial class MainWindow : Window
         SpaceNav.Tag = page == "space" ? "selected" : "";
         SettingsNav.Tag = page == "settings" ? "selected" : "";
         VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = !busy;
+    }
+    private void AddSubscriptionClick(object sender, RoutedEventArgs e)
+    {
+        if (currentPage == "space") { chooseSpaceServer = true; CatalogPanel.Visibility = ImportPanel.Visibility = Visibility.Visible; }
+        SubscriptionEntryPanel.Visibility = Visibility.Visible;
+        ImportPanel.BringIntoView();
+        Link.Focus();
     }
     private void ChooseSpaceServerClick(object sender, RoutedEventArgs e)
     {
@@ -212,6 +220,7 @@ public partial class MainWindow : Window
         NodeCount.Text = Nodes.Items.Count.ToString();
         EmptyNodes.Visibility = Nodes.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         SavedHint.Text = Nodes.SelectedItem is Node selected ? "Ранее выбранный сервер: " + selected.Label : "Выберите сервер из списка.";
+        SubscriptionEntryPanel.Visibility = Visibility.Collapsed;
         Notice.Text = "Список загружен. Подключение ещё не проверено.";
     }
     private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(LoadNodes);
@@ -236,6 +245,7 @@ public partial class MainWindow : Window
         if (Nodes.SelectedItem is not Node chosen)
         {
             chooseSpaceServer = true; CatalogPanel.Visibility = ImportPanel.Visibility = Visibility.Visible;
+            if (string.IsNullOrWhiteSpace(Link.Password) && Nodes.Items.Count == 0) SubscriptionEntryPanel.Visibility = Visibility.Visible;
             await LoadNodes();
             if (Nodes.SelectedItem is not Node) { chooseSpaceServer = true; CatalogPanel.Visibility = ImportPanel.Visibility = Visibility.Visible; Notice.Text = "Выберите сервер и повторите запуск."; return; }
             chosen = (Node)Nodes.SelectedItem;
@@ -245,6 +255,7 @@ public partial class MainWindow : Window
         Notice.Text = "Готовим виртуальную машину и локальный шлюз…";
         var result = await Api(new { action = "open", nodeID = chosen.Id, previousID = previousId, link = Link.Password.Trim(), image = ImagePath.Text, remember = Remember.IsChecked == true, deviceID = DeviceRegistration.IsChecked == true, consent = true });
         previousId = chosen.Id;
+        LastSessionLocation.Text = "Расположение: " + chosen.Label;
         if (Remember.IsChecked == true) Link.Clear();
         Notice.Text = Str(result, "message");
         await Refresh();
@@ -261,6 +272,15 @@ public partial class MainWindow : Window
         {
             ShowPage(page);
             DesignSurface.UpdateLayout();
+            // Capture layout geometry independently of screenshots to identify clipped defaults.
+            var layout = new System.Collections.Generic.List<object>();
+            foreach (var card in new FrameworkElement[] { VpnPanel, SpacePanel, CatalogPanel, AppsPanel, SpaceActivityPanel, SettingsPanel, ImportPanel, ActivityPanel, SessionPanel, PreparationPanel, DiagnosticsPanel })
+            {
+                if (!card.IsVisible) continue;
+                var p = card.TranslatePoint(new Point(0,0), DesignSurface);
+                layout.Add(new { name=card.Name, x=p.X, y=p.Y, width=card.ActualWidth, height=card.ActualHeight });
+            }
+            File.WriteAllText(Path.Combine(directory, page + "-layout.json"), JsonSerializer.Serialize(new { page, viewport=PageScroll.ViewportHeight, overflow=PageScroll.ScrollableHeight, cards=layout }, new JsonSerializerOptions { WriteIndented=true }));
             int width = (int)Math.Ceiling(DesignSurface.ActualWidth), height = (int)Math.Ceiling(DesignSurface.ActualHeight);
             if (width != 1536 || height != 960) throw new InvalidOperationException("Unexpected reference canvas size");
             var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);

@@ -94,7 +94,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: NEXUS-Actual-WPF-Screens
-          path: native-screens/*.png
+          path: |
+            native-screens/*.png
+            native-screens/*-layout.json
           if-no-files-found: error
   publish-native-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/native-windows-client-v2'
