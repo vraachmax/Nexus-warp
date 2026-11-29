@@ -45,6 +45,7 @@ public partial class MainWindow : Window
                     group.Children.Add(new System.Windows.Media.GeometryDrawing(new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(34,65,132)), null, new System.Windows.Media.RectangleGeometry(new Rect(10,0,6,26))));
                     return new System.Windows.Media.DrawingBrush(group);
                 }
+                if (Code == "PL") return new System.Windows.Media.LinearGradientBrush { StartPoint=new Point(0,0), EndPoint=new Point(0,1), GradientStops=new System.Windows.Media.GradientStopCollection { new System.Windows.Media.GradientStop(System.Windows.Media.Colors.White,0), new System.Windows.Media.GradientStop(System.Windows.Media.Colors.White,.499), new System.Windows.Media.GradientStop(System.Windows.Media.Color.FromRgb(220,53,83),.5), new System.Windows.Media.GradientStop(System.Windows.Media.Color.FromRgb(220,53,83),1) } };
                 if (colors.Length == 0) return new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(27,60,72));
                 var brush = new System.Windows.Media.LinearGradientBrush { StartPoint = new Point(0,0), EndPoint = new Point(0,1) };
                 for (int i=0;i<3;i++) {
@@ -67,7 +68,7 @@ public partial class MainWindow : Window
     {
         ShowPage("vpn");
         try { using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"); AutoStart.IsChecked = key?.GetValue("NEXUS") is string; } catch { AutoStart.IsEnabled = false; }
-        HostState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба NEXUS запущена" : "Служба NEXUS не запущена. Проверьте установку.";
+        HostState.Text = ControllerTransport.ServiceRunning(out _) ? "Служба запущена" : "Служба не запущена";
         Notice.Text = "При первом импорте или подключении Windows запросит разрешение.";
         Controls.IsEnabled = true;
     }
@@ -76,8 +77,8 @@ public partial class MainWindow : Window
         if (!ControllerTransport.ServiceRunning(out _)) throw new InvalidOperationException("Служба NEXUS не запущена. Проверьте установку.");
         await controller.Authorize();
         ready = true;
-        HostState.Text = "Сеанс управления разрешён";
-        AuthorizeButton.Content = "Управление разрешено";
+        HostState.Text = "Управление разрешено";
+        AuthorizeButton.ToolTip = "Управление разрешено";
     }
     private async void AuthorizeClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
     private async Task Run(Func<Task> work)
@@ -86,13 +87,13 @@ public partial class MainWindow : Window
         busy = true; Controls.IsEnabled = false; AuthorizeButton.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
         try { if (!controller.IsAuthorized) await EnsureAuthorized(); await work(); }
         catch (Exception ex) { Notice.Text = ex.Message; if (SavedHint.Text == "Загрузка списка серверов…") SavedHint.Text = "Импорт не завершён. Причина указана в строке состояния."; }
-        finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = true; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.Content = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = true; }
+        finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = true; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.ToolTip = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = true; }
     }
     private async Task Refresh()
     {
         var host = await Api(new { action = "preflight" });
         hyperv = Bool(host, "hyperv"); admin = Bool(host, "admin");
-        HostState.Text = Str(host, "edition") + "\nHyper-V: " + (hyperv ? "доступен" : "требует подготовки") + "\nПрава: " + (admin ? "получены" : "недостаточно");
+        var hostDetail = Str(host, "edition") + "\nHyper-V: " + (hyperv ? "доступен" : "требует подготовки") + "\nПрава: " + (admin ? "получены" : "недостаточно");
         var state = await Api(new { action = "state" });
         prepared = Bool(state, "prepared");
         spaceStatus = (prepared ? "Диск сохранён" : "Первый запуск") + " • " + (Bool(state, "connected") ? "Шлюз запущен (гостевой интернет не проверен)" : "Шлюз остановлен");
@@ -102,7 +103,8 @@ public partial class MainWindow : Window
         DiskMetric.Text = prepared ? "Сохранён" : "Не создан";
         DiskState.Text = prepared ? "Постоянный диск существует" : "Требуется создание";
         SessionState.Text = Bool(state, "saved") ? "Есть сохранённая подписка" : "Сохранённая подписка отсутствует";
-        DiagnosticState.Text = HostState.Text;
+        DiagnosticState.Text = hostDetail;
+        HostState.Text = admin ? "Управление разрешено" : "Недостаточно прав";
         SpaceActivity.Text = "Последняя проверка: " + DateTime.Now.ToString("HH:mm:ss") + " · " + GatewayState.Text;
         if (currentPage == "space") WorkspaceState.Text = spaceStatus;
         if (Bool(state, "saved") && Nodes.Items.Count == 0) SavedHint.Text = "Есть сохранённая подписка. Нажмите «Загрузить серверы», чтобы восстановить выбор.";
@@ -326,6 +328,23 @@ public partial class MainWindow : Window
             fitEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(fitted));
             using (var file = File.Create(Path.Combine(directory, page + "-fit.png"))) fitEncoder.Save(file);
         }
+        // Isolated visual fixture: only invoked by --capture-ui after all genuine
+        // empty-state captures; never sends requests or persists any sample nodes.
+        ShowPage("vpn");
+        Nodes.Items.Clear();
+        foreach (var node in new[] { new Node("fixture-de", "Германия / Франкфурт"), new Node("fixture-nl", "Нидерланды / Амстердам"), new Node("fixture-fi", "Финляндия / Хельсинки"), new Node("fixture-pl", "Польша / Варшава") }) Nodes.Items.Add(node);
+        Nodes.SelectedIndex = 0;
+        NodeCount.Text = Nodes.Items.Count.ToString();
+        EmptyNodes.Visibility = Visibility.Collapsed;
+        SavedHint.Text = "Демонстрационные строки для визуального теста; не VPN-серверы.";
+        Notice.Text = "ТЕСТОВЫЕ ДАННЫЕ · подключение не выполнялось";
+        DesignSurface.UpdateLayout();
+        var sample = new System.Windows.Media.Imaging.RenderTargetBitmap(1536, 960, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        sample.Render(DesignSurface);
+        var sampleEncoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        sampleEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(sample));
+        using (var file = File.Create(Path.Combine(directory, "vpn-design-fixture.png"))) sampleEncoder.Save(file);
+        Nodes.Items.Clear();
     }
     private void TitleDrag(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {

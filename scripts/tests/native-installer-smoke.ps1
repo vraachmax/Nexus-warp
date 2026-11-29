@@ -42,6 +42,18 @@ try {
     foreach ($screen in @('vpn.png','space.png','settings.png','vpn-fit.png','space-fit.png','settings-fit.png')) {
         if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing WPF screen $screen" }
     }
+    foreach ($page in @('vpn','space','settings')) {
+        $layoutPath = Join-Path $screens "$page-layout.json"
+        if (!(Test-Path -LiteralPath $layoutPath)) { throw "Missing layout report: $page" }
+        $layout = Get-Content -Raw -LiteralPath $layoutPath | ConvertFrom-Json
+        # Default state must fit the reference canvas. Expanded forms may scroll.
+        if ($layout.overflow -gt 3) { throw "Reference layout overflow in ${page}: $($layout.overflow) logical px" }
+        foreach ($card in $layout.cards) {
+            if ($card.x -lt 0 -or $card.y -lt 0 -or ($card.x+$card.width) -gt 1536 -or ($card.y+$card.height) -gt 960) { throw "Off-canvas card in ${page}: $($card.name)" }
+        }
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-design-fixture.png'))) { throw 'Missing populated list visual fixture' }
+    Write-Host 'PASS: default native layouts fit reference canvas'
     $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru
     try {
         $deadline = (Get-Date).AddSeconds(25)

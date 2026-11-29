@@ -40,3 +40,5 @@ The WPF design now includes native frameless window controls, a uniform 1536×96
 
 ### Reference geometry pass
 Compared the installed WPF captures from e28062e to all three approved design images at matched aspect ratio. Previous AI Space overflow was 33 logical px. This revision reduces hero/preflight padding, aligns card bottoms, replaces triangular decorations with smooth low-opacity curves, and adds provider-label-derived flags and a dense reference-style server row without fabricated pings. Display flags are not proof of actual exit location. Actual feature/connection status remains different from the illustrative active-account reference. Visual equality requires inspecting new installed screenshots; no claim of pixel identity is made from source alone.
+
+The installed smoke test now rejects default layout overflow above 3 logical pixels and off-canvas cards. A separate VPN list fixture is captured only after the real empty-state renders, clearly labelled and never used to connect or persist profiles. It is a test screenshot, not evidence of connected servers. The normal release screenshots remain genuine runtime state.
