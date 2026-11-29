@@ -34,7 +34,32 @@ try {
     if ($guest.status -ne 200 -or $guest.body.connected -ne $false) { throw 'Unexpected guest state' }
     $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
     if ($service.ProcessId -ne $servicePid -or $service.State -ne 'Running') { throw 'Service did not survive client disconnect' }
-    Write-Host 'PASS: installer, SCM registration, IPC requests, rejected legacy endpoint, reconnect without controller restart'
+    $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru
+    try {
+        $deadline = (Get-Date).AddSeconds(25)
+        do {
+            Start-Sleep -Milliseconds 400
+            $gui.Refresh()
+            if ($gui.HasExited) { throw 'Native GUI exited during launch' }
+        } until ($gui.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
+        if ($gui.MainWindowHandle -eq 0) { throw 'Native GUI did not create a window' }
+        if (!$gui.CloseMainWindow()) { throw 'Native GUI did not accept close' }
+        if (!$gui.WaitForExit(10000)) { throw 'Native GUI failed to close' }
+    } finally { if (!$gui.HasExited) { $gui.Kill() } }
+    $afterGui = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if ($afterGui.ProcessId -ne $servicePid -or $afterGui.State -ne 'Running') { throw 'GUI exit stopped controller' }
+    Write-Host 'PASS: native GUI launch/close and controller survival'
+    # Explicitly simulate a service process crash, then require SCM recovery.
+    Stop-Process -Id $servicePid -Force
+    $deadline = (Get-Date).AddSeconds(45)
+    do {
+        Start-Sleep -Milliseconds 500
+        $restarted = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    } until (($restarted.State -eq 'Running' -and $restarted.ProcessId -ne $servicePid) -or (Get-Date) -gt $deadline)
+    if ($restarted.State -ne 'Running' -or !$restarted.ProcessId -or $restarted.ProcessId -eq $servicePid) { throw 'SCM recovery failed' }
+    $afterCrash = Invoke-Controller 'api/status' 'GET' $null
+    if ($afterCrash.status -ne 200) { throw 'IPC unavailable after service recovery' }
+    Write-Host 'PASS: installer, SCM, IPC, GUI lifecycle and service crash recovery'
 } finally {
     $uninstaller = Join-Path $installDir 'Uninstall.exe'
     if (Test-Path -LiteralPath $uninstaller) {

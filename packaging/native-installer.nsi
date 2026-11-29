@@ -6,12 +6,14 @@ OutFile "NEXUS-Native-Setup-x64.exe"
 InstallDir "$PROGRAMFILES64\NEXUS Native"
 RequestExecutionLevel admin
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
+Function .onInit
+  StrCpy $INSTDIR "$PROGRAMFILES64\NEXUS Native"
+FunctionEnd
 Section
   SetShellVarContext all
   SetRegView 64
@@ -26,6 +28,14 @@ Section
   StrCmp $0 0 installed
   Abort "Не удалось запустить службу NEXUS."
   installed:
+  ExecWait '"$SYSDIR\sc.exe" failure NexusNativeController reset= 86400 actions= restart/5000/restart/15000/none/0' $0
+  StrCmp $0 0 recoveryflag
+  Abort "Не удалось настроить восстановление службы."
+  recoveryflag:
+  ExecWait '"$SYSDIR\sc.exe" failureflag NexusNativeController 1' $0
+  StrCmp $0 0 recoverydone
+  Abort "Не удалось настроить обработку ошибок службы."
+  recoverydone:
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\NEXUS Native"
   CreateShortcut "$SMPROGRAMS\NEXUS Native\NEXUS.lnk" "$INSTDIR\native\NEXUS-Desktop.exe"

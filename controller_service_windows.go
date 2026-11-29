@@ -6,6 +6,7 @@ import (
  "encoding/json"
  "errors"
  "fmt"
+ "log"
  "os"
  "path/filepath"
  "syscall"
@@ -22,6 +23,7 @@ const pipeName=`\\.\pipe\NexusNativeController.v1`
 var kernel32=windows.NewLazySystemDLL("kernel32.dll")
 var createPipe=kernel32.NewProc("CreateNamedPipeW")
 var connectPipe=kernel32.NewProc("ConnectNamedPipe")
+var disconnectPipe=kernel32.NewProc("DisconnectNamedPipe")
 
 type controllerHandler struct{}
 func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool,uint32) {
@@ -31,20 +33,28 @@ func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
  if err!=nil{return false,1}
  a,err:=service.New(filepath.Join(root,"nexus-native-service"),nil)
  if err!=nil{return false,2}
+ logPath:=filepath.Join(a.Root,"controller.log")
+ if info,e:=os.Stat(logPath);e==nil && info.Size()>1<<20 { _=os.Remove(logPath+".old"); _=os.Rename(logPath,logPath+".old") }
+ f,e:=os.OpenFile(logPath,os.O_CREATE|os.O_APPEND|os.O_WRONLY,0600)
+ if e!=nil{return false,5}
+ defer f.Close()
+ logger:=log.New(f,"",log.LstdFlags|log.LUTC)
+ logger.Print("controller starting")
  // Create the first pipe before reporting readiness. An existing pipe is a failure.
  first,err:=newControllerPipe(true)
- if err!=nil{return false,3}
+ if err!=nil{logger.Print("IPC initialization failed");return false,3}
  done:=make(chan error,1)
- go func(){done<-serveControllerPipe(&api{service:a},first)}()
+ go func(){done<-serveControllerPipe(&api{service:a},first,logger)}()
  changes<-svc.Status{State:svc.Running,Accepts:svc.AcceptStop|svc.AcceptShutdown}
  for {
   select {
-  case <-done: return false,4
+  case <-done: logger.Print("IPC listener stopped unexpectedly");return false,4
   case r:=<-requests:
    switch r.Cmd {
    case svc.Interrogate: changes<-r.CurrentStatus
    case svc.Stop,svc.Shutdown:
     changes<-svc.Status{State:svc.StopPending}
+    logger.Print("controller stopping")
     // Process exit closes the pipe and its job handles, terminating owned gateway processes.
     return false,0
    }
@@ -62,20 +72,22 @@ func newControllerPipe(first bool)(windows.Handle,error){
  if h==uintptr(windows.InvalidHandle){return 0,e}
  return windows.Handle(h),nil
 }
-func serveControllerPipe(a *api,h windows.Handle) error {
+func serveControllerPipe(a *api,h windows.Handle,logger *log.Logger) error {
+ f:=os.NewFile(uintptr(h),"nexus-controller-pipe")
+ if f==nil {windows.CloseHandle(h);return errors.New("pipe unavailable")}
+ defer f.Close()
  for {
   result,_,e:=connectPipe.Call(uintptr(h),0)
-  if result==0 && e!=syscall.Errno(535) {windows.CloseHandle(h);return e} // ERROR_PIPE_CONNECTED
-  f:=os.NewFile(uintptr(h),"nexus-controller-pipe")
-  if f==nil {windows.CloseHandle(h);return errors.New("pipe unavailable")}
+  if result==0 && e!=syscall.Errno(535) {return e}
   req,err:=readControllerRequest(f)
   response:=controllerError(400,"Неверный запрос IPC")
   if err==nil {response=controllerDispatch(a,req)}
+  // The response frame is drained before disconnect; keep the first handle
+  // alive to prevent name squatting and a gap between consecutive clients.
   if json.NewEncoder(f).Encode(response)==nil { _=windows.FlushFileBuffers(h) }
-  // Closing after writing lets client read to EOF. No unauthenticated client is allowed.
-  _=f.Close()
-  h,err=newControllerPipe(true)
-  if err!=nil{return err}
+  if response.Status>=400 {logger.Printf("request completed with status %d",response.Status)}
+  result,_,e=disconnectPipe.Call(uintptr(h))
+  if result==0 && e!=syscall.Errno(233) {return e} // ERROR_PIPE_NOT_CONNECTED
  }
 }
 func waitService(s *mgr.Service,want svc.State)error{
