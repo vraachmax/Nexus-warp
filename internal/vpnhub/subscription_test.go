@@ -36,9 +36,42 @@ func TestSubscriptionPreview(t *testing.T) {
 }
 func TestFetchRejectsLocalAndRedacts(t *testing.T) {
 	for _, s := range []string{"https://127.0.0.1/SECRET", "https://[::1]/SECRET", "https://100.64.0.1/SECRET"} {
-		_, e := FetchPreview(context.Background(), s)
+		_, e := FetchPreview(context.Background(), s, "")
 		if e == nil || strings.Contains(e.Error(), "SECRET") {
 			t.Fatal("unsafe fetch or secret disclosure")
 		}
+	}
+}
+
+func TestProviderDeviceIdentity(t *testing.T) {
+	root := t.TempDir()
+	first, e := deviceID(root, "https://provider.example/sub/a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	again, e := deviceID(root, "https://provider.example/sub/b")
+	if e != nil || first != again || len(first) != 32 {
+		t.Fatal("device identity changed")
+	}
+	other, e := deviceID(root, "https://other.example/sub/a")
+	if e != nil || first == other {
+		t.Fatal("shared provider identity")
+	}
+	if _, e := PreviewSubscription("vless://test@127.0.0.1:443?security=none#Missing%20HWID"); e == nil {
+		t.Fatal("counted device registration notice as a node")
+	}
+}
+
+func TestDeviceLimitResponse(t *testing.T) {
+	raw := "vless://test@127.0.0.1:443?security=none#❌ Достигнут лимит устройств (4/4)"
+	_, err := PreviewSubscription(base64.StdEncoding.EncodeToString([]byte(raw)))
+	if err == nil || !strings.Contains(err.Error(), "лимит устройств") {
+		t.Fatalf("unexpected result: %v", err)
+	}
+}
+func TestMixedSubscription(t *testing.T) {
+	nodes, err := PreviewSubscription("\ufeffmetadata\nvless://demo@example.org:443?security=tls\nother://unsupported")
+	if err != nil || nodes["vless"] != 1 {
+		t.Fatal(nodes, err)
 	}
 }

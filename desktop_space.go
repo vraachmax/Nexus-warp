@@ -36,6 +36,9 @@ var desktopLock sync.Mutex
 var gatewayProcess *exec.Cmd
 var gatewayDone chan struct{}
 var gatewayNotice string
+var activeUpstream string
+var hostVPN bool
+var guestListener net.Listener
 
 // Parse only transports we implement. Unsupported nodes never become direct routes.
 func desktopNode(line string) (map[string]any, error) {
@@ -57,6 +60,9 @@ func desktopNode(line string) (map[string]any, error) {
 		return nil, unavailable
 	}
 	q := u.Query()
+	if q.Has("fm") {
+		return nil, unavailable
+	}
 	port, e := strconv.Atoi(u.Port())
 	if e != nil || port < 1 || port > 65535 {
 		return nil, unavailable
@@ -113,11 +119,15 @@ func desktopNode(line string) (map[string]any, error) {
 	}
 	return n, nil
 }
-func gatewayConfig(n map[string]any, port int) []byte {
-	data, _ := json.Marshal(map[string]any{"port": port, "allow-lan": false, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "silent", "ipv6": false, "proxies": []any{n}, "rules": []string{"MATCH,Nexus tunnel"}})
+func gatewayConfig(n map[string]any, port int) []byte { return coreConfig(n, port, true) }
+func coreConfig(n map[string]any, port int, systemVPN bool) []byte {
+	data, _ := json.Marshal(map[string]any{
+		"tun":  map[string]any{"enable": systemVPN, "device": "NexusVPN", "stack": "mixed", "auto-route": true, "auto-detect-interface": true, "strict-route": true, "dns-hijack": []string{"any:53", "tcp://any:53"}},
+		"dns":  map[string]any{"enable": true, "ipv6": true, "enhanced-mode": "fake-ip", "nameserver": []string{"https://1.1.1.1/dns-query#Nexus tunnel"}, "proxy-server-nameserver": []string{"https://1.1.1.1/dns-query"}},
+		"port": port, "allow-lan": false, "bind-address": "127.0.0.1", "mode": "rule", "log-level": "silent", "ipv6": true, "proxies": []any{n}, "rules": []string{"MATCH,Nexus tunnel"}})
 	return data
 }
-func launchDesktop(ctx context.Context, root, image string, node map[string]any, lockExit bool) error {
+func launchDesktop(ctx context.Context, root, image string, node map[string]any, lockExit, gatewayOnly bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -135,7 +145,7 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 		return errors.New("Контрольная сумма сетевого движка не совпадает")
 	}
 	iso := filepath.Join(folder, "NexusSetup.iso")
-	if _, err = os.Stat(iso); err != nil {
+	if _, err = os.Stat(iso); !gatewayOnly && err != nil {
 		return errors.New("В каталоге приложения отсутствует NexusSetup.iso")
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {
@@ -151,6 +161,14 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 			os.RemoveAll(temp)
 		}
 	}()
+	if !gatewayOnly {
+		if err := openGuest(ctx, root, image, temp, iso); err != nil {
+			return err
+		}
+		if gatewayProcess != nil {
+			return attachGuest()
+		}
+	}
 	// Hold an ephemeral port until the verified core is ready to start.
 	portLease, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -159,41 +177,24 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 	defer portLease.Close()
 	upstream := portLease.Addr().String()
 	config := filepath.Join(temp, "config.yaml")
-	if err = os.WriteFile(config, gatewayConfig(node, portLease.Addr().(*net.TCPAddr).Port), 0600); err != nil {
+	if err = os.WriteFile(config, coreConfig(node, portLease.Addr().(*net.TCPAddr).Port, gatewayOnly), 0600); err != nil {
 		return err
 	}
 	check := exec.CommandContext(ctx, core, "-t", "-d", temp, "-f", config)
+	backgroundCommand(check)
 	if check.Run() != nil {
 		return errors.New("Сетевой движок отклонил профиль")
 	}
-	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	bootstrap := filepath.Join(temp, "space.ps1")
-	if err = os.WriteFile(bootstrap, []byte(desktopBootstrap), 0600); err != nil {
-		return err
-	}
-	setup := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", bootstrap)
-	setup.Env = append(os.Environ(), "NEXUS_VM_ROOT="+root, "NEXUS_BASE_IMAGE="+image, "NEXUS_SETUP_ISO="+iso)
-	if output, e := setup.CombinedOutput(); e != nil {
-		return fmt.Errorf("Hyper-V: %s", strings.TrimSpace(string(output)))
-	}
+	reattachGuest := guestListener != nil
 	if gatewayProcess != nil {
 		_ = gatewayProcess.Process.Kill()
 		<-gatewayDone
 		gatewayProcess = nil
+		closeGuestListener()
 	}
-	addr := "192.168.231.1:7898"
-	listener, err := net.Listen("tcp4", addr)
-	if err != nil {
-		return errors.New("Адрес шлюза занят или недоступен")
-	}
-	listenerOwned := true
-	defer func() {
-		if listenerOwned {
-			listener.Close()
-		}
-	}()
 	portLease.Close()
 	cmd := exec.Command(core, "-d", temp, "-f", config)
+	backgroundCommand(cmd)
 	if err = cmd.Start(); err != nil {
 		return err
 	}
@@ -209,27 +210,36 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 	owned = false
 	go func() {
 		_ = cmd.Wait()
-		listener.Close()
 		release()
 		os.RemoveAll(temp)
 		close(done)
 		desktopLock.Lock()
 		if gatewayProcess == cmd {
+			closeGuestListener()
 			gatewayProcess = nil
 		}
 		desktopLock.Unlock()
 	}()
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 300; i++ {
+		select {
+		case <-done:
+			return fmt.Errorf("Сетевой движок завершился при запуске (код %d)", cmd.ProcessState.ExitCode())
+		case <-ctx.Done():
+			_ = cmd.Process.Kill()
+			return ctx.Err()
+		default:
+		}
 		conn, e := net.DialTimeout("tcp4", upstream, 100*time.Millisecond)
 		if e == nil {
 			conn.Close()
 			pin := filepath.Join(root, "exit-ip")
+			ip, e := observeExit(ctx, upstream)
+			if e != nil {
+				_ = cmd.Process.Kill()
+				return e
+			}
 			if lockExit {
-				ip, e := observeExit(ctx, upstream)
-				if e == nil {
-					e = verifyExit(pin, ip)
-				}
-				if e != nil {
+				if e = verifyExit(pin, ip); e != nil {
 					_ = cmd.Process.Kill()
 					return e
 				}
@@ -256,15 +266,61 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 					}
 				}()
 			}
+			if gatewayOnly {
+				if err := verifyWindowsRoute(ctx); err != nil {
+					_ = cmd.Process.Kill()
+					return err
+				}
+			}
+			hostVPN = gatewayOnly
 			gatewayNotice = ""
-			listenerOwned = false
-			go serveGuest(listener, upstream)
+			activeUpstream = upstream
+			if !gatewayOnly || reattachGuest {
+				if e := attachGuest(); e != nil {
+					_ = cmd.Process.Kill()
+					return e
+				}
+			}
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	_ = cmd.Process.Kill()
-	return errors.New("Шлюз не открыл порт гостевой сети")
+	return errors.New("За 30 секунд движок не открыл локальный прокси. Проверьте, разрешён ли запуск mihomo.exe в Windows.")
+}
+func closeGuestListener() {
+	if guestListener != nil {
+		guestListener.Close()
+		guestListener = nil
+	}
+	activeUpstream = ""
+	hostVPN = false
+}
+func openGuest(ctx context.Context, root, image, temp, iso string) error {
+	shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	bootstrap := filepath.Join(temp, "space.ps1")
+	if err := os.WriteFile(bootstrap, []byte(desktopBootstrap), 0600); err != nil {
+		return err
+	}
+	setup := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", bootstrap)
+	setup.Env = append(os.Environ(), "NEXUS_VM_ROOT="+root, "NEXUS_BASE_IMAGE="+image, "NEXUS_SETUP_ISO="+iso)
+	backgroundCommand(setup)
+	if output, e := setup.CombinedOutput(); e != nil {
+		return fmt.Errorf("Hyper-V: %s", strings.TrimSpace(string(output)))
+	}
+
+	return nil
+}
+func attachGuest() error {
+	if guestListener == nil {
+		listener, e := net.Listen("tcp4", "192.168.231.1:7898")
+		if e != nil {
+			return errors.New("Адрес шлюза пространства недоступен")
+		}
+		guestListener = listener
+		go serveGuest(listener, activeUpstream)
+	}
+	return nil
 }
 func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	if !method(w, r, "POST") {
@@ -272,7 +328,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Link, Image, Action, NodeID, PreviousID, Backup string
-		LockExit, Consent, Remember                     bool
+		DeviceID, LockExit, Consent, Remember           bool
 	}
 	if e := decode(w, r, &body); e != nil {
 		fail(w, 400, e)
@@ -291,7 +347,9 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		if body.Action == "pick-image" {
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(15 * time.Minute))
 		}
-		output, err := exec.CommandContext(r.Context(), shell, "-STA", "-NoProfile", "-Command", script).Output()
+		cmd := exec.CommandContext(r.Context(), shell, "-STA", "-NoProfile", "-Command", script)
+		backgroundCommand(cmd)
+		output, err := cmd.Output()
 		if err != nil {
 			fail(w, 500, errors.New("Не удалось получить сведения Windows"))
 			return
@@ -308,6 +366,10 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		send(w, 200, result)
 		return
 	}
+	if (body.Action == "open" || body.Action == "connect") && !networkAdmin() {
+		fail(w, 400, errors.New("Nexus запущен с обычными правами. Закройте окно и выберите «Запуск от имени администратора»."))
+		return
+	}
 	if !desktopLock.TryLock() {
 		fail(w, 409, errors.New("Операция уже выполняется"))
 		return
@@ -315,11 +377,29 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	defer desktopLock.Unlock()
 	vmRoot := filepath.Join(a.service.Root, "desktop-vm")
 	exitPin := filepath.Join(vmRoot, "exit-ip")
+	if body.Action == "diagnostics" {
+		launchPrivacyCheck(w, r, a.service.Root)
+		return
+	}
+	if body.Action == "probe" {
+		if !body.Consent || gatewayProcess == nil {
+			fail(w, 400, errors.New("Сначала подключите VPN"))
+			return
+		}
+		start := time.Now()
+		ip, e := observeExit(r.Context(), activeUpstream)
+		if e != nil {
+			fail(w, 400, e)
+			return
+		}
+		send(w, 200, map[string]any{"ip": ip, "ms": time.Since(start).Milliseconds()})
+		return
+	}
 	if body.Action == "state" {
 		_, e := os.Stat(filepath.Join(a.service.Root, "subscription.dpapi"))
 		pin, _ := os.ReadFile(exitPin)
 		_, diskErr := os.Stat(filepath.Join(vmRoot, "Desktop.vhdx"))
-		send(w, 200, map[string]any{"prepared": diskErr == nil, "connected": gatewayProcess != nil, "saved": e == nil, "ip": string(pin), "notice": gatewayNotice})
+		send(w, 200, map[string]any{"prepared": diskErr == nil, "connected": gatewayProcess != nil && hostVPN, "gateway": gatewayProcess != nil, "saved": e == nil, "ip": string(pin), "notice": gatewayNotice})
 		return
 	}
 	if body.Action == "reset-exit" {
@@ -382,12 +462,13 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		}
 		if gatewayProcess != nil {
 			<-gatewayDone
+			closeGuestListener()
 			gatewayProcess = nil
 		}
 		send(w, 200, map[string]string{"message": "Шлюз остановлен. Диск пространства сохранён."})
 		return
 	}
-	if (body.Action != "open" && body.Action != "nodes") || !body.Consent {
+	if (body.Action != "ping" && body.Action != "connect" && body.Action != "open" && body.Action != "nodes") || !body.Consent {
 		fail(w, 400, errors.New("Подтвердите подключение к провайдеру"))
 		return
 	}
@@ -419,7 +500,11 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	lines := []string{body.Link}
 	if strings.HasPrefix(body.Link, "https://") {
 		var e error
-		lines, e = vpnhub.SubscriptionNodes(r.Context(), body.Link)
+		deviceRoot := ""
+		if body.DeviceID {
+			deviceRoot = a.service.Root
+		}
+		lines, e = vpnhub.SubscriptionNodes(r.Context(), body.Link, deviceRoot)
 		if e != nil {
 			fail(w, 400, e)
 			return
@@ -463,9 +548,25 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		id = string(saved)
 	}
+	if id == "" && (body.Action == "connect" || body.Action == "open") {
+		id = choices[0]["id"]
+	}
 	node := nodes[id]
 	if node == nil {
 		fail(w, 409, errors.New("Выберите сервер вручную. Автоматическая замена отключена."))
+		return
+	}
+	if body.Action == "ping" {
+		if node["type"] == "hysteria2" {
+			fail(w, 400, errors.New("Этот сервер работает по UDP. TCP-пинг неприменим."))
+			return
+		}
+		ms, e := nodeLatency(r.Context(), node)
+		if e != nil {
+			fail(w, 400, e)
+			return
+		}
+		send(w, 200, map[string]any{"ms": ms})
 		return
 	}
 	if id != string(saved) {
@@ -477,24 +578,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 			fail(w, 409, errors.New("Перед сменой узла отключите шлюз"))
 			return
 		}
-		tmp, e := os.CreateTemp(a.service.Root, ".ai-node-*")
-		if e != nil {
-			fail(w, 500, e)
-			return
-		}
-		defer os.Remove(tmp.Name())
-		_, e = tmp.WriteString(id)
-		closeErr := tmp.Close()
-		if e == nil {
-			e = closeErr
-		}
-		if e == nil {
-			e = os.Rename(tmp.Name(), pinPath)
-		}
-		if e != nil {
-			fail(w, 500, e)
-			return
-		}
+
 	}
 	if provided && body.Remember {
 		blob, e := protectLink([]byte(body.Link), false)
@@ -519,8 +603,21 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, pinErr)
 		return
 	}
-	if err = launchDesktop(ctx, vmRoot, body.Image, node, body.LockExit || pinErr == nil || (node["type"] == "socks5" && node["server"] == "127.0.0.1")); err != nil {
+	if err = launchDesktop(ctx, vmRoot, body.Image, node, body.LockExit || pinErr == nil || (node["type"] == "socks5" && node["server"] == "127.0.0.1"), body.Action == "connect"); err != nil {
 		fail(w, 400, err)
+		return
+	}
+	if id != string(saved) {
+		if err := writeSubscription(pinPath, []byte(id)); err != nil {
+			if gatewayProcess != nil {
+				_ = gatewayProcess.Process.Kill()
+			}
+			fail(w, 500, errors.New("Не удалось сохранить выбранный сервер"))
+			return
+		}
+	}
+	if body.Action == "connect" {
+		send(w, 200, map[string]string{"message": "VPN подключён. Выход через сервер проверен.", "nodeID": id})
 		return
 	}
 	send(w, 200, map[string]string{"message": "Окно Hyper-V открыто, локальный шлюз принимает соединения. Доступ к сервисам проверяется внутри гостя."})

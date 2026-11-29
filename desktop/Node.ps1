@@ -1,4 +1,4 @@
-﻿param([switch]$LibraryOnly)
+﻿param([switch]$LibraryOnly, [switch]$TimeZoneOnly)
 function Test-AddressPrefix([Net.IPAddress]$address,[string]$prefix) {
     $parts = $prefix.Split('/')
     if ($parts.Count -ne 2) { throw 'Invalid prefix' }
@@ -42,6 +42,7 @@ try {
     if ((Get-TimeZone).Id -ne $id) { Set-TimeZone -Id $id -ErrorAction Stop }
     $timezone = "$($geo.timezone) · $(Get-Date -Format HH:mm)"
 } catch { $timezone = "пояс IP: $($geo.timezone); настройка времени гостя не подтверждена" }
+if ($TimeZoneOnly) { return "IP $ip · $timezone" }
 $shared = 'проверка Tor недоступна'
 try {
     $tor = Invoke-RestMethod 'https://check.torproject.org/api/ip' @argsHttp

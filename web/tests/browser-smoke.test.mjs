@@ -95,9 +95,12 @@ function harness({platform = 'windows', profiles = []} = {}) {
     let json;
     switch (path) {
       case '/api/bootstrap': json = {token: 'token-for-tests'}; break;
-      case '/api/status': json = {platform, backend: 'wg-quick (Linux)', root: false, profiles}; break;
-      case '/api/desktop-shield': json = {platform, mode: 'Sandbox template', networkIsolation: 'Not verified'}; break;
-      case '/api/subscription-preview': json = {protocols: {vless: 2}, connected: false}; break;
+      case '/api/desktop-space':
+        if (JSON.parse(options.body).action === 'connect') {
+          return {ok:false,json:async () => ({error:'Достигнут лимит устройств'})};
+        }
+        json = {connected:false,saved:false,prepared:false};
+        break;
       default: json = {message: 'OK'};
     }
     return {ok: true, json: async () => json, blob: async () => new Uint8Array(0)};
@@ -113,47 +116,17 @@ function harness({platform = 'windows', profiles = []} = {}) {
   return {element, nav, go, fetch, calls, settle, window};
 }
 
-test('bootstrap shows real backend state without claiming a verified VPN', async () => {
-  const h = harness({platform: 'windows', profiles: [{name: 'office', connected: false, handshakeState: 'inactive'}]});
-  await h.settle();
-  assert.equal(h.element('homeController').textContent, 'Контроллер отвечает');
-  assert.equal(h.element('homeProfiles').textContent, '1');
-  assert.equal(h.element('homeOS').textContent, 'WINDOWS');
-  assert.equal(h.element('vpnHeroStatus').textContent, 'Нет активного туннеля');
-  assert.equal(h.element('profiles').children.length, 1);
-  assert.equal(h.element('profiles').children[0].children[1].children[0].disabled, false);
-  const apiCalls = h.calls.filter(call => call.path.startsWith('/api/') && call.path !== '/api/bootstrap');
-  assert.ok(apiCalls.length >= 2);
-  for (const call of apiCalls) assert.equal(call.options.headers['X-Nexus-Token'], 'token-for-tests');
-});
-
-test('navigation works for all six screens and deep links', async () => {
+test('Connection uses the workspace endpoint and reports a provider rejection inline', async () => {
   const h = harness();
   await h.settle();
-  assert.equal(h.element('currentSection').textContent, 'Главная');
-  for (const button of h.nav) {
-    await button.dispatch('click');
-    const id = button.dataset.view;
-    assert.equal(h.element(id + 'View').hidden, false);
-    assert.equal(h.window.location.hash, '#' + id);
-    assert.equal(button.attributes['aria-current'], 'page');
-  }
-  await h.go[0].dispatch('click');
-  assert.equal(h.element('vpnView').hidden, false);
-  assert.equal(h.element('homeView').hidden, true);
-});
-
-test('subscription inspection uses consent and clears sensitive input', async () => {
-  const h = harness();
-  await h.settle();
-  const form = h.element('subscriptionForm');
-  form.fields = {link: 'https://vpn.example/SECRET', consent: 'on'};
+  const form = h.element('persistentForm');
+  form.fields = {link:'https://provider.example/sub',deviceID:'on'};
+  h.element('serverStep').hidden = true;
   await form.dispatch('submit');
-  const request = h.calls.find(call => call.path === '/api/subscription-preview');
-  assert.ok(request);
-  assert.equal(request.options.method, 'POST');
-  assert.deepEqual(JSON.parse(request.options.body), {link: 'https://vpn.example/SECRET', consent: true});
-  assert.equal(form.elements.link.value, '');
-  assert.match(h.element('subscriptionResult').textContent, /узлы не проверены/);
-  assert.doesNotMatch(h.element('subscriptionResult').textContent, /SECRET/);
+  const call = h.calls.find(c => c.options.body && JSON.parse(c.options.body).action === 'connect');
+  assert.ok(call);
+  assert.equal(call.options.headers['X-Nexus-Token'], 'token-for-tests');
+  assert.equal(JSON.parse(call.options.body).deviceID, true);
+  assert.match(h.element('desktopProgress').textContent, /лимит устройств/);
+  assert.equal(h.element('serverStep').hidden, true);
 });
