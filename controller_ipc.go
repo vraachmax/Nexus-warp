@@ -2,6 +2,7 @@ package main
 
 import (
  "bytes"
+ "context"
  "encoding/json"
  "io"
  "net/http"
@@ -23,7 +24,10 @@ type controllerResponse struct {
 
 // The IPC transport is authenticated by the OS. No browser token, arbitrary URL,
 // shell command, or filesystem forwarding is exposed.
-func controllerDispatch(a *api, request controllerRequest) controllerResponse {
+func controllerDispatch(a *api, request controllerRequest) controllerResponse { return controllerDispatchScoped(a,request,"") }
+
+type catalogOwnerKey struct{}
+func controllerDispatchScoped(a *api, request controllerRequest, owner string) controllerResponse {
  var handler http.HandlerFunc
  switch request.Path {
  case "api/status": handler=a.status
@@ -47,6 +51,7 @@ func controllerDispatch(a *api, request controllerRequest) controllerResponse {
  r,err:=http.NewRequest(request.Method,"http://controller/"+request.Path,bytes.NewReader(request.Body))
  if err!=nil {return controllerError(400,"Неверный запрос")}
  w:=httptest.NewRecorder()
+ if owner!="" {r=r.WithContext(context.WithValue(r.Context(),catalogOwnerKey{},owner))}
  handler(w,r)
  res:=w.Result();defer res.Body.Close()
  body,err:=io.ReadAll(io.LimitReader(res.Body,1<<20))

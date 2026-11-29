@@ -64,20 +64,44 @@ func catalogNodes(lines []string) (map[string]map[string]any, []map[string]strin
 	return nodes, choices, skipped
 }
 
-// Native VPN Hub has its own IPC entry point. No guest state or user profile
-// is modified; this first stage imports a catalog for the current UI session.
-// Secrets and canonical engine configuration are not returned over IPC.
+// Persistent catalog actions are scoped to the authenticated Windows broker account.
 func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
-	if !method(w, r, "POST") { return }
-	var body struct { Action, Link string; Consent, DeviceID bool }
-	if err := decode(w, r, &body); err != nil { fail(w,400,err); return }
-	if body.Action != "import" || !body.Consent {
-		fail(w,400,errors.New("Подтвердите импорт подписки")); return
-	}
-	if strings.TrimSpace(body.Link) == "" {
-		fail(w,400,errors.New("Введите ссылку VPN-провайдера")); return
-	}
-	_, _, choices, skipped, err := loadNodeCatalog(r.Context(),a.service.Root,body.Link,body.DeviceID)
-	if err != nil { fail(w,400,err); return }
-	send(w,200,map[string]any{"nodes":choices,"skippedByEngine":skipped,"connected":false})
+ if !method(w,r,"POST"){return}
+ var body struct { Action,Link,SourceID string; Consent,DeviceID bool }
+ if err:=decode(w,r,&body);err!=nil{fail(w,400,errors.New("Неверный запрос каталога"));return}
+ switch body.Action {
+ case "import":
+  if !body.Consent || strings.TrimSpace(body.Link)=="" {fail(w,400,errors.New("Подтвердите импорт и введите ссылку"));return}
+ case "list":
+ case "refresh":
+  if !body.Consent || body.SourceID=="" {fail(w,400,errors.New("Выберите подписку для обновления"));return}
+ case "remove":
+  if !body.Consent || body.SourceID=="" {fail(w,400,errors.New("Подтвердите удаление подписки"));return}
+ default: fail(w,400,errors.New("Неизвестная операция каталога"));return
+ }
+ owner,_:=r.Context().Value(catalogOwnerKey{}).(string)
+ if owner=="" || a.service==nil {fail(w,403,errors.New("Каталог доступен только через авторизованную службу Windows"));return}
+ root:=catalogOwnerRoot(a.service.Root,owner)
+ catalogMutex.Lock()
+ defer catalogMutex.Unlock()
+ store:=newCatalogStore(root)
+ data,err:=store.read()
+ if err!=nil{fail(w,500,err);return}
+ switch body.Action {
+ case "import","refresh":
+  link,device:=body.Link,body.DeviceID
+  if body.Action=="refresh"{
+   src:=data.find(body.SourceID)
+   if src==nil{fail(w,404,errors.New("Подписка не найдена"));return}
+   link,device=src.Link,src.DeviceID
+  }
+  normalized,_,choices,skipped,e:=loadNodeCatalog(r.Context(),root,link,device)
+  if e!=nil{fail(w,400,e);return}
+  if e=data.upsert(normalized,device,choices,skipped);e!=nil{fail(w,400,e);return}
+  if e=store.write(data);e!=nil{fail(w,500,e);return}
+ case "remove":
+  if !data.remove(body.SourceID){fail(w,404,errors.New("Подписка не найдена"));return}
+  if e:=store.write(data);e!=nil{fail(w,500,e);return}
+ }
+ send(w,200,data.public())
 }

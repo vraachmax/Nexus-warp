@@ -28,6 +28,17 @@ try {
     $servicePid = $service.ProcessId
     $status = Invoke-Controller 'api/status' 'GET' $null
     if ($status.status -ne 200 -or $status.body.platform -ne 'windows') { throw 'Invalid controller status' }
+    $testLink = 'vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls#CatalogSmoke'
+    $catalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$testLink;consent=$true}
+    if ($catalog.status -ne 200 -or $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources.Count -ne 1) { throw 'Catalog import failed' }
+    $catalogID = $catalog.body.sources[0].id
+    $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
+    if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
+    $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}
+    if ($updated.status -ne 200 -or $updated.body.sources.Count -ne 1 -or $updated.body.sources[0].id -ne $catalogID) { throw 'Catalog refresh failed' }
+    $removed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$catalogID;consent=$true}
+    if ($removed.status -ne 200 -or $removed.body.sources.Count -ne 0) { throw 'Catalog removal failed' }
+    Write-Host 'PASS: authenticated catalog persistence, refresh and removal'
     $forbidden = Invoke-Controller 'api/bootstrap' 'GET' $null
     if ($forbidden.status -ne 404) { throw 'Legacy bootstrap unexpectedly exposed' }
     $guest = Invoke-Controller 'api/desktop-space' 'POST' @{action='state'}

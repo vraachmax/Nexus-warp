@@ -8,6 +8,7 @@ import (
  "fmt"
  "log"
  "os"
+ "runtime"
  "path/filepath"
  "syscall"
  "time"
@@ -24,6 +25,7 @@ var kernel32=windows.NewLazySystemDLL("kernel32.dll")
 var createPipe=kernel32.NewProc("CreateNamedPipeW")
 var connectPipe=kernel32.NewProc("ConnectNamedPipe")
 var disconnectPipe=kernel32.NewProc("DisconnectNamedPipe")
+var impersonatePipe=windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
 
 type controllerHandler struct{}
 func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool,uint32) {
@@ -72,6 +74,21 @@ func newControllerPipe(first bool)(windows.Handle,error){
  if h==uintptr(windows.InvalidHandle){return 0,e}
  return windows.Handle(h),nil
 }
+// Resolve the actual elevated broker account from the authenticated local pipe.
+// Never accept a SID or filesystem path from JSON. Revert before disk/network IO.
+func pipeCatalogOwner(h windows.Handle)(string,error){
+ runtime.LockOSThread()
+ defer runtime.UnlockOSThread()
+ ok,_,err:=impersonatePipe.Call(uintptr(h))
+ if ok==0{return "",err}
+ defer func(){if windows.RevertToSelf()!=nil { os.Exit(6) }}()
+ var token windows.Token
+ if err:=windows.OpenThreadToken(windows.CurrentThread(),windows.TOKEN_QUERY,true,&token);err!=nil{return "",err}
+ defer token.Close()
+ user,err:=token.GetTokenUser()
+ if err!=nil{return "",err}
+ return user.User.Sid.String(),nil
+}
 func serveControllerPipe(a *api,h windows.Handle,logger *log.Logger) error {
  f:=os.NewFile(uintptr(h),"nexus-controller-pipe")
  if f==nil {windows.CloseHandle(h);return errors.New("pipe unavailable")}
@@ -81,7 +98,9 @@ func serveControllerPipe(a *api,h windows.Handle,logger *log.Logger) error {
   if result==0 && e!=syscall.Errno(535) {return e}
   req,err:=readControllerRequest(f)
   response:=controllerError(400,"Неверный запрос IPC")
-  if err==nil {response=controllerDispatch(a,req)}
+  if err==nil {
+   if req.Path=="api/vpn-catalog" {owner,e:=pipeCatalogOwner(h);if e!=nil {response=controllerError(403,"Не удалось определить владельца каталога")} else {response=controllerDispatchScoped(a,req,owner)}} else {response=controllerDispatch(a,req)}
+  }
   // The response frame is drained before disconnect; keep the first handle
   // alive to prevent name squatting and a gap between consecutive clients.
   if json.NewEncoder(f).Encode(response)==nil { _=windows.FlushFileBuffers(h) }

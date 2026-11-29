@@ -113,6 +113,7 @@ public partial class MainWindow : Window
     private void ShowPage(string page)
     {
         currentPage = page;
+        if (page != "vpn" && Nodes is not null) Nodes.ContextMenu = null;
         PageHeader.Margin = new Thickness(16, page == "vpn" ? 12 : page == "space" ? 3 : 0, 0, page == "settings" ? 23 : 27);
         MainColumn.Width = new GridLength(page == "settings" ? 57 : page == "space" ? 67.2 : 65.6, GridUnitType.Star);
         SideColumn.Width = new GridLength(page == "settings" ? 43 : page == "space" ? 32.8 : 34.4, GridUnitType.Star);
@@ -147,7 +148,7 @@ public partial class MainWindow : Window
         chooseSpaceServer = !chooseSpaceServer;
         CatalogPanel.Visibility = ImportPanel.Visibility = chooseSpaceServer ? Visibility.Visible : Visibility.Collapsed;
     }
-    private void VpnNavClick(object sender, RoutedEventArgs e) => ShowPage("vpn");
+    private async void VpnNavClick(object sender, RoutedEventArgs e) { ShowPage("vpn"); if (controller.IsAuthorized) await Run(RestoreVpnCatalog); }
     private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void SettingsNavClick(object sender, RoutedEventArgs e) { ShowPage("settings"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void PreviewClick(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -175,6 +176,7 @@ public partial class MainWindow : Window
         var diag = Str(result, "diagnostic");
         LastActivity.Text = "Последняя проверка: " + DateTime.Now.ToString("HH:mm:ss") + " · " + VpnHeadline.Text;
         VpnStatus.Text = diag.Length > 0 ? "WireGuard недоступен или требует настройки. Проверьте установленный клиент." : "Интерфейсы проверены; активный интерфейс не гарантирует интернет.";
+        if (currentPage == "vpn") await RestoreVpnCatalog();
     }
     private async void RefreshVpnClick(object sender, RoutedEventArgs e) => await Run(RefreshVpn);
     private async void ImportWireGuardClick(object sender, RoutedEventArgs e)
@@ -226,7 +228,7 @@ public partial class MainWindow : Window
     private void NodeSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (SelectedSpace is not null) SelectedSpace.Text = Nodes.SelectedItem is Node n ? n.Label : "Сервер не выбран";
-        if (currentPage == "vpn" && Nodes.SelectedItem is Node node && SelectedVpn is not null) { if (VpnProfiles is not null) VpnProfiles.SelectedItem = null; SelectedVpn.Text = node.Label; }
+        if (currentPage == "vpn" && Nodes.SelectedItem is Node node && SelectedVpn is not null) { if (!applyingCatalog) vpnCatalogSelection = node.Id; if (VpnProfiles is not null) VpnProfiles.SelectedItem = null; SelectedVpn.Text = node.Label; }
         UpdatePowerAppearance();
     }
     private void SearchChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
@@ -260,9 +262,79 @@ public partial class MainWindow : Window
     private async void ConnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(true));
     private async void DisconnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(false));
     private string catalogMode = "";
+    private string vpnCatalogSelection = "";
+    private JsonElement savedVpnSources;
+    private bool applyingCatalog;
     private bool catalogAvailable;
+    private void ApplyVpnCatalog(JsonElement r)
+    {
+        string selected = (Nodes.SelectedItem as Node)?.Id ?? vpnCatalogSelection;
+        applyingCatalog = true;
+        try
+        {
+            catalogMode = "vpn";
+            ServerSearch.Clear(); Nodes.Items.Clear();
+            foreach (var n in r.GetProperty("nodes").EnumerateArray())
+            {
+                var item = new Node(Str(n,"id"),Str(n,"label"));
+                Nodes.Items.Add(item);
+                if (item.Id == selected) Nodes.SelectedItem = item;
+            }
+            savedVpnSources = r.GetProperty("sources").Clone();
+            NodeCount.Text = Nodes.Items.Count.ToString();
+            EmptyNodes.Visibility = Nodes.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            catalogAvailable = Nodes.Items.Count > 0;
+            UpdatePowerAppearance();
+            SavedHint.Text = Nodes.Items.Count == 0 ? "Добавьте подписку провайдера." : Str(r,"summary") + " · сохранено локально";
+            SetupCatalogMenu();
+        }
+        finally { applyingCatalog = false; }
+    }
+    private async Task RestoreVpnCatalog()
+    {
+        var r = await Request("api/vpn-catalog", HttpMethod.Post, new { action = "list" });
+        ApplyVpnCatalog(r);
+    }
+    private void SetupCatalogMenu()
+    {
+        var menu = new System.Windows.Controls.ContextMenu();
+        if (savedVpnSources.ValueKind != JsonValueKind.Array) return;
+        foreach (var source in savedVpnSources.EnumerateArray())
+        {
+            string id = Str(source,"id"), label = Str(source,"label");
+            var group = new System.Windows.Controls.MenuItem { Header = label + " · " + id.Substring(0,6) };
+            var refresh = new System.Windows.Controls.MenuItem { Header = "Обновить подписку" };
+            refresh.Click += async (_,_) => await Run(async () => {
+                var result = await Request("api/vpn-catalog", HttpMethod.Post, new { action = "refresh", sourceID = id, consent = true });
+                ApplyVpnCatalog(result); Notice.Text = "Подписка обновлена.";
+            });
+            var remove = new System.Windows.Controls.MenuItem { Header = "Удалить подписку" };
+            remove.Click += async (_,_) => {
+                if (MessageBox.Show("Удалить сохранённую подписку " + label + "?", "NEXUS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                await Run(async () => {
+                    var result = await Request("api/vpn-catalog", HttpMethod.Post, new { action = "remove", sourceID = id, consent = true });
+                    ApplyVpnCatalog(result); Notice.Text = "Подписка удалена.";
+                });
+            };
+            group.Items.Add(refresh); group.Items.Add(remove); menu.Items.Add(group);
+        }
+        Nodes.ContextMenu = menu.Items.Count > 0 ? menu : null;
+    }
     private async Task LoadNodes()
     {
+        if (currentPage == "vpn")
+        {
+            if (string.IsNullOrWhiteSpace(Link.Password)) { await RestoreVpnCatalog(); Notice.Text = "Каталог восстановлен."; return; }
+            SavedHint.Text = "Загрузка списка серверов…";
+            var result = await Request("api/vpn-catalog", HttpMethod.Post, new { action = "import", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
+            ApplyVpnCatalog(result);
+            SubscriptionEntryPanel.Visibility = Visibility.Collapsed;
+            // Do not clear a link that may still be needed for explicitly launching AI Space.
+            Notice.Text = "Подписка сохранена. Подключение ещё не проверено.";
+            return;
+        }
+        Nodes.ContextMenu = null;
+
         catalogAvailable = false;
         ServerSearch.Clear(); Nodes.Items.Clear(); UpdatePowerAppearance(); NodeCount.Text = "0"; EmptyNodes.Visibility = Visibility.Visible; SavedHint.Text = "Загрузка списка серверов…";
         catalogMode = "";

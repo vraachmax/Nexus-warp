@@ -1,0 +1,7 @@
+# VPN Hub catalog (0.7)
+
+The independent native VPN catalog stores multiple imported subscription URLs and sanitized display rows in a DPAPI-protected file in the service profile. The scope is a hash of the authenticated elevated named-pipe client's Windows SID, not a caller-supplied path. The service reverts impersonation before file and network work. A different broker SID receives a different catalog; users who enter the same administrator credentials share that administrative scope. Other service operations remain shared; this is not full multi-user isolation. Local administrators and SYSTEM are trusted. No migration of legacy AI subscriptions is performed.
+
+After explicit UAC authorization, the VPN screen restores cached server rows without contacting the provider. Adding an existing URL updates its entry. Right-click the server list for per-subscription refresh or removal. Refresh reuses stored HWID consent, only contacts the selected provider, and leaves the old file untouched on errors. Limits: 32 subscriptions, 2000 aggregate rows and 8 MiB encrypted storage. Stable node IDs deduplicate rows across sources. No background updates or TUN connection yet. A cache entry does not indicate connectivity. Tests use synthetic direct links, not active provider credentials.
+
+Original XAML and design lock remain unchanged; the only new UI is the native context menu on the existing list. Provider credentials are not included in IPC catalog responses or logs. Existing AI launch still uses its separate source and pin.
