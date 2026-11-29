@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"syscall"
@@ -84,4 +85,8 @@ func protectLink(data []byte, decrypt bool) ([]byte, error) {
 	}
 	defer windows.LocalFree(windows.Handle(uintptr(unsafe.Pointer(out.Data))))
 	return append([]byte(nil), unsafe.Slice(out.Data, int(out.Size))...), nil
+}
+
+func configureConsole(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
 }

@@ -2,7 +2,10 @@
 
 package main
 
-import "errors"
+import (
+	"errors"
+	"os/exec"
+)
 
 func runDesktop(url, data string) error { return launchBrowser(url) }
 func showStartupError(message string)   {}
@@ -14,3 +17,5 @@ func bindGateway(pid int) (func(), error) { return func() {}, nil }
 func protectLink(data []byte, decrypt bool) ([]byte, error) {
 	return nil, errors.New("Хранилище подписки доступно в Windows")
 }
+
+func configureConsole(cmd *exec.Cmd) {}

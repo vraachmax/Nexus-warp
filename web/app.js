@@ -11,6 +11,16 @@ async function request(url, method = 'GET', data) {
 }
 const setBusy = (form, busy) => { const btn = form.querySelector('button[type=submit]'); btn.disabled=busy; };
 function fields(form) { return Object.fromEntries(new FormData(form).entries()); }
+// Keep only local UI preferences here. Subscription credentials use Windows DPAPI.
+if (typeof localStorage !== 'undefined') {
+  for (const name of ['remember','lockexit','deviceID']) {
+    const input = $('#persistentForm').elements[name];
+    const key = 'nexus.preference.' + name;
+    const saved = localStorage.getItem(key);
+    if (saved !== null) input.checked = saved === 'true';
+    input.addEventListener('change', () => localStorage.setItem(key,String(input.checked)));
+  }
+}
 let previousAiNode = '';
 async function selectAiNode(form) {
   const values = fields(form);
@@ -21,70 +31,66 @@ async function selectAiNode(form) {
   previousAiNode = result.saved;
   select.value = previousAiNode;
   $('#aiNodeLabel').hidden = false;
-  showWorkspaceStep(true);
   select.focus();
 }
-function showWorkspaceStep(server) {
-  $('#subscriptionStep').hidden = server;
-  $('#serverStep').hidden = !server;
-  $('#editSubscription').hidden = !server;
-  $('#workspaceNext').textContent = server ? 'Открыть рабочий стол' : 'Подключить';
-  if (!server) $('#aiNodeLabel').hidden = true;
-}
-$('#manualServer').addEventListener('click', async event => {
-  try { await selectAiNode(event.currentTarget.form); }
-  catch (error) { $('#desktopProgress').textContent = error.message; }
-});
-$('#editSubscription').addEventListener('click', () => {
-  showWorkspaceStep(false);
+const panels = ['vpn','ai','diag','settings'];
+function showPanel(name) {
+  for (const panel of panels) $('#'+panel).hidden = panel !== name;
+  for (const button of document.querySelectorAll('[data-tab]')) {
+    if (button.dataset.tab === name) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
   $('#desktopProgress').textContent = '';
-  $('#persistentForm').elements.link.focus();
-});
-$('#persistentForm').addEventListener('submit', async event => {
+}
+for (const button of document.querySelectorAll('[data-tab]')) {
+  button.addEventListener('click', () => showPanel(button.dataset.tab));
+}
+function operation(action, extra = {}) {
+  const v = fields($('#persistentForm'));
+  return request('/api/desktop-space','POST',{action, link:v.link.trim(), deviceID:v.deviceID==='on',
+    consent:true, remember:v.remember==='on', lockExit:v.lockexit==='on', previousID:previousAiNode,
+    nodeID:v.node || '', image:(v.image || '').trim(), ...extra});
+}
+async function run(message, task) {
+  const progress = $('#desktopProgress');
+  progress.textContent = message;
+  try { await task(progress); } catch(error) { progress.textContent = error.message; }
+}
+$('#manualServer').addEventListener('click', () => run('Получаем серверы…', async p => {
+  await selectAiNode($('#persistentForm'));
+  p.textContent = 'Выберите сервер в списке.';
+}));
+$('#pingNode').addEventListener('click', () => run('Измеряем задержку…',async p => {
+  if (!$('#persistentForm').elements.node.value) throw new Error('Выберите сервер.');
+  const result = await operation('ping');
+  p.textContent = 'TCP-соединение с сервером: '+result.ms+' мс.';
+}));
+$('#persistentForm').addEventListener('submit',async event => {
   event.preventDefault();
   const form = event.currentTarget;
-  const values = fields(form);
-  setBusy(form, true);
-  $('#desktopProgress').textContent = 'Подготовка диска и защищённого подключения…';
-  try {
-    if (/^happ:\/\/(?:crypto|crypt[2-5])\//i.test(values.link.trim())) {
-      $('#desktopProgress').textContent = 'Это зашифрованная ссылка. Для подключения в Nexus нужна HTTPS-ссылка на подписку.';
-      return;
-    }
-    if ($('#serverStep').hidden) {
-      $('#desktopProgress').textContent = 'Подключаем шлюз и проверяем выход через сервер…';
-      const result = await request('/api/desktop-space','POST',{action:'connect',link:values.link.trim(),deviceID:values.deviceID==='on',consent:true,remember:values.remember==='on',lockExit:values.lockexit==='on'});
-      previousAiNode = result.nodeID;
-      form.elements.node.replaceChildren(new Option('Подключённый сервер',result.nodeID));
-      $('#aiNodeLabel').hidden = true;
-      showWorkspaceStep(true);
-      $('#desktopProgress').textContent = result.message;
-      $('#stopGateway').hidden = false;
-      return;
-    }
-    if (!values.node) throw new Error('Выберите сервер для AI.');
-    if (values.node && previousAiNode && values.node !== previousAiNode &&
-        !confirm('Сменить закреплённый сервер AI? Внешний IP может измениться.')) return;
-    const result = await request('/api/desktop-space', 'POST', {
-      action: 'open', deviceID:values.deviceID==='on', lockExit: values.lockexit === 'on', remember: values.remember === 'on', nodeID: values.node || '', previousID: previousAiNode, image: values.image.trim(), link: values.link.trim(), consent: true
-    });
-    $('#desktopProgress').textContent = result.message;
-    form.elements.link.value = '';
-    form.elements.node.replaceChildren();
-    showWorkspaceStep(false);
-  } catch (error) {
-    $('#desktopProgress').textContent = error.message;
-    if (error.message.startsWith('Выберите сервер вручную')) {
-      try { await selectAiNode(form); } catch (e) { $('#desktopProgress').textContent = e.message; }
-    }
-  }
-  finally { setBusy(form, false); }
+  setBusy(form,true);
+  await run('Подключаем VPN…',async p => {
+    const r = await operation('connect');
+    previousAiNode = r.nodeID;
+    p.textContent = r.message;
+    await showSpaceState();
+  });
+  setBusy(form,false);
 });
-$('#stopGateway').addEventListener('click', async () => {
-  try { $('#desktopProgress').textContent = (await request('/api/desktop-space','POST',{action:'stop'})).message; showWorkspaceStep(false); $('#stopGateway').hidden = true; }
-  catch (error) { $('#desktopProgress').textContent = error.message; }
-});
-
+$('#openAI').addEventListener('click',() => run('Открываем рабочий стол…', async p => {
+  const r = await operation('open'); p.textContent=r.message;
+}));
+$('#probe').addEventListener('click',() => run('Проверяем выход через VPN…',async p => {
+  const r = await request('/api/desktop-space','POST',{action:'probe', consent:true});
+  p.textContent = 'Выходной IP: '+r.ip+' · время HTTPS-запроса: '+r.ms+' мс.';
+}));
+$('#diagnostics').addEventListener('click',() => run('Открываем диагностику…',async p => {
+  p.textContent = (await request('/api/desktop-space','POST',{action:'diagnostics'})).message;
+}));
+$('#stopGateway').addEventListener('click',() => run('Отключаем VPN…',async p => {
+  p.textContent = (await request('/api/desktop-space','POST',{action:'stop'})).message;
+  await showSpaceState();
+}));
 $('#forgetAiLink').addEventListener('click', async () => {
   try { $('#desktopProgress').textContent = (await request('/api/desktop-space','POST',{action:'forget'})).message; }
   catch (error) { $('#desktopProgress').textContent = error.message; }
@@ -124,7 +130,7 @@ async function showSpaceState() {
       showedDesktopSetup = true;
     }
     $('#spaceState').dataset.connected = String(s.connected);
-    $('#spaceState').textContent = [s.notice || (s.connected ? 'Шлюз подключён' : 'Шлюз отключён'),
+    $('#spaceState').textContent = [s.notice || (s.connected ? 'VPN подключён' : 'VPN отключён'),
       s.saved ? 'Подписка сохранена' : '', s.ip ? 'Закреплён IP ' + s.ip : ''].filter(Boolean).join(' · ');
    } catch (error) {
     if (!error.message.includes('Операция уже выполняется')) $('#spaceState').textContent = error.message;

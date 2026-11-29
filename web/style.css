@@ -43,3 +43,11 @@ button.primary:hover{background:#ff8957}
 .workspace-settings{border-color:#cccfc4}
 #desktopProgress:not(:empty){background:#eeece1}
 :focus-visible{outline-color:#975329}
+header{height:auto;min-height:72px;flex-wrap:wrap;padding-block:12px}
+nav{display:flex;gap:4px;flex-wrap:wrap}
+nav button{background:transparent;color:#e2e2d9;border:0;font-size:15px}
+nav button[aria-current=page]{background:#f3f2ed;color:#20211e}
+.workspace-card h1{margin-bottom:18px}
+.workspace-card h2{margin-top:22px}
+.workspace-card button{margin-top:12px}
+#aiNodeLabel{margin-top:14px}

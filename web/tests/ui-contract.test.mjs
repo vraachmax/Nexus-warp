@@ -22,6 +22,6 @@ test('One workspace entry point contains the masked subscription and connect act
   assert.equal((html.match(/name="link"/g) || []).length, 1);
   assert.match(html, /name="link" type="password"/);
   assert.match(html, /id="workspaceNext"[^>]+>Подключить/);
-  assert.doesNotMatch(html, /data-view=|<aside|id="subscriptionForm"/);
+  assert.deepEqual([...html.matchAll(/data-tab="(.*?)"/g)].map(m => m[1]), ['vpn','ai','diag','settings']);
   assert.doesNotMatch(css, /url\(['"]?https?:/);
 });
