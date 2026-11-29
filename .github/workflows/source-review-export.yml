@@ -1,0 +1,38 @@
+name: Source review export
+on:
+  push:
+    branches: ['review-export/84a89c9']
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: '84a89c9e9754be20a2e475d46983cfc92ab97e20'
+          persist-credentials: false
+      - name: Create clean review source
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/review"
+          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/review"
+          rm -rf "$RUNNER_TEMP/review/downloads" "$RUNNER_TEMP/review/source-import"
+          cd "$RUNNER_TEMP/review"
+          cat > REVIEW_README.md <<'EOF'
+          # NEXUS source review
+          Snapshot: 84a89c9e9754be20a2e475d46983cfc92ab97e20
+          Branch: feature/native-windows-client-v2
+          All source files are unchanged from the snapshot. Excluded: downloads/ (historical binary archives) and source-import/ (historical duplicate snapshot).
+          The native Windows implementation is in native/, vpn_*.go, controller_*.go and internal/vpnhub/. Tests and workflow definitions are included.
+          This is a source audit package, not an executable installer. Go dependencies and Windows build tools are not bundled. The existing scripts/package-desktop.py still references the excluded 0.5.7 ZIP for third-party notices; the notice source is packaging/THIRD_PARTY_NOTICES.txt. Legacy build-release.yml also references source-import/. For a verbatim full CI build use the original repository snapshot.
+          Xray/Mihomo automatic selection is implemented; real provider, full-route restoration, kill switch and Happ Crypt remain open acceptance criteria.
+          EOF
+          find . -type f | sort
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-source-review-84a89c9
+          path: ${{ runner.temp }}/review/
+          include-hidden-files: true
+          retention-days: 3
