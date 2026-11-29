@@ -197,17 +197,20 @@ public partial class MainWindow : Window
     }
     private async void PowerClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
+        if (Nodes.SelectedItem is Node && VpnProfiles.SelectedItem is not VpnProfile) { Notice.Text = "Системное подключение этого сервера ещё не реализовано (этап 0.7 TUN)."; return; }
         if (VpnProfiles.SelectedItem is not VpnProfile profile) { await RefreshVpn(); if (VpnProfiles.Items.Count == 1) VpnProfiles.SelectedIndex = 0; }
         if (VpnProfiles.SelectedItem is VpnProfile selected) await ToggleVpn(!selected.Connected);
         else { VpnDetailsPanel.IsExpanded = true; Notice.Text = "Выберите профиль WireGuard в правой колонке."; }
     });
     private void VpnSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
-        if (SelectedVpn is not null) SelectedVpn.Text = VpnProfiles.SelectedItem is VpnProfile p ? p.Name : "Выберите WireGuard";
+        if (currentPage == "vpn" && VpnProfiles.SelectedItem is VpnProfile && Nodes is not null) Nodes.SelectedItem = null;
+        if (SelectedVpn is not null) SelectedVpn.Text = VpnProfiles.SelectedItem is VpnProfile p ? p.Name : Nodes?.SelectedItem is Node selected ? selected.Label : "Выберите WireGuard";
     }
     private void NodeSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     {
         if (SelectedSpace is not null) SelectedSpace.Text = Nodes.SelectedItem is Node n ? n.Label : "Сервер не выбран";
+        if (currentPage == "vpn" && Nodes.SelectedItem is Node node && SelectedVpn is not null) { if (VpnProfiles is not null) VpnProfiles.SelectedItem = null; SelectedVpn.Text = node.Label; }
     }
     private void SearchChanged(object sender, System.Windows.Controls.TextChangedEventArgs e)
     {
@@ -239,23 +242,29 @@ public partial class MainWindow : Window
     }
     private async void ConnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(true));
     private async void DisconnectVpnClick(object sender, RoutedEventArgs e) => await Run(() => ToggleVpn(false));
+    private string catalogMode = "";
     private async Task LoadNodes()
     {
         ServerSearch.Clear(); Nodes.Items.Clear(); NodeCount.Text = "0"; EmptyNodes.Visibility = Visibility.Visible; SavedHint.Text = "Загрузка списка серверов…";
-        var r = await Api(new { action = "nodes", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
-        previousId = Str(r, "saved");
+        catalogMode = "";
+        var r = currentPage == "vpn"
+            ? await Request("api/vpn-catalog", HttpMethod.Post, new { action = "import", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true })
+            : await Api(new { action = "nodes", link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
+        catalogMode = currentPage;
+        if (currentPage == "space") previousId = Str(r, "saved");
         Nodes.Items.Clear();
         foreach (var n in r.GetProperty("nodes").EnumerateArray())
         {
             var item = new Node(Str(n, "id"), Str(n, "label"));
             Nodes.Items.Add(item);
-            if (item.Id == previousId) Nodes.SelectedItem = item;
+            if (currentPage == "space" && item.Id == previousId) Nodes.SelectedItem = item;
         }
         NodeCount.Text = Nodes.Items.Count.ToString();
         EmptyNodes.Visibility = Nodes.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         SavedHint.Text = Nodes.SelectedItem is Node selected ? "Ранее выбранный сервер: " + selected.Label : "Выберите сервер из списка.";
         SubscriptionEntryPanel.Visibility = Visibility.Collapsed;
-        Notice.Text = "Список загружен. Подключение ещё не проверено.";
+        var skipped = r.TryGetProperty("skippedByEngine", out var skippedValue) && skippedValue.TryGetInt32(out int nSkipped) ? nSkipped : 0;
+        Notice.Text = "Список загружен. Подключение ещё не проверено." + (skipped > 0 ? $" Не поддержано движком: {skipped}." : "");
     }
     private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(LoadNodes);
     private async void RefreshClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
@@ -275,6 +284,12 @@ public partial class MainWindow : Window
             await Api(new { action = "enable-hyperv", consent = true });
             await Refresh();
             if (!hyperv) { Notice.Text = "Компоненты включены. Перезагрузите Windows и снова откройте NEXUS."; return; }
+        }
+        // Refresh the AI-specific pin before using a catalog loaded in VPN Hub.
+        if (catalogMode != "space" && Nodes.SelectedItem is Node vpnNode)
+        {
+            await LoadNodes();
+            foreach (var entry in Nodes.Items) if (entry is Node candidate && candidate.Id == vpnNode.Id) { Nodes.SelectedItem = candidate; break; }
         }
         if (Nodes.SelectedItem is not Node chosen)
         {

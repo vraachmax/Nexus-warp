@@ -18,6 +18,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
+      - name: Verify frozen native design
+        shell: pwsh
+        run: python scripts/tests/check-native-design.py
       - name: Compile native WPF client
         run: dotnet build native/Nexus.Desktop.csproj -c Release
       - name: Test Windows credential storage and controller

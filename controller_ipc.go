@@ -31,6 +31,7 @@ func controllerDispatch(a *api, request controllerRequest) controllerResponse {
  case "api/connect": handler=a.connect
  case "api/disconnect": handler=a.disconnect
  case "api/subscription-preview": handler=a.subscriptionPreview
+ case "api/vpn-catalog": handler=a.vpnCatalog
  case "api/desktop-space":
   var action struct { Action string }
   if json.Unmarshal(request.Body,&action)!=nil { return controllerError(400,"Неверная операция") }

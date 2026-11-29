@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"nexus-connect/internal/vpnhub"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -419,58 +418,16 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		body.Link = string(plain)
 		clear(plain)
 	}
-	normalized, errNormalize := vpnhub.NormalizeImport(body.Link)
-	if errNormalize != nil {
-		fail(w, 400, errNormalize)
+	normalized, nodes, choices, _, err := loadNodeCatalog(r.Context(), a.service.Root, body.Link, body.DeviceID)
+	if err != nil {
+		fail(w, 400, err)
 		return
 	}
 	body.Link = normalized
-	if vpnhub.IsHappEncrypted(body.Link) {
-		fail(w, 400, vpnhub.ErrEncryptedHapp)
-		return
-	}
-	lines := []string{body.Link}
-	if strings.HasPrefix(body.Link, "https://") {
-		var e error
-		ctx := r.Context()
-		if body.DeviceID {
-			ctx, e = vpnhub.WithDeviceRegistration(ctx, a.service.Root, body.Link)
-			if e != nil { fail(w, 400, e); return }
-		}
-		lines, e = vpnhub.SubscriptionNodes(ctx, body.Link)
-		if e != nil {
-			fail(w, 400, e)
-			return
-		}
-	}
 	pinPath := filepath.Join(a.service.Root, "ai-node.id")
 	saved, err := os.ReadFile(pinPath)
 	if err != nil && !os.IsNotExist(err) {
 		fail(w, 500, err)
-		return
-	}
-	nodes := make(map[string]map[string]any)
-	choices := []map[string]string{}
-	for _, line := range lines {
-		n, e := desktopNode(line)
-		if e != nil {
-			continue
-		}
-		raw, _ := json.Marshal(n)
-		id := fmt.Sprintf("%x", sha256.Sum256(raw))
-		if nodes[id] != nil {
-			continue
-		}
-		nodes[id] = n
-		u, _ := url.Parse(line)
-		label := fmt.Sprintf("%s:%d", n["server"], n["port"])
-		if u != nil && u.Fragment != "" {
-			label = u.Fragment + " · " + label
-		}
-		choices = append(choices, map[string]string{"id": id, "label": label})
-	}
-	if len(nodes) == 0 {
-		fail(w, 400, errors.New("Нет поддерживаемых узлов"))
 		return
 	}
 	if body.Action == "nodes" {
