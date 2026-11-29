@@ -141,7 +141,7 @@ func checkSubscriptionRedirect(req *http.Request, via []*http.Request) error {
 func decodeSubscriptionBody(body string) (string, error) {
 	if len(body) > maxSubscription { return "", ErrSubscription }
 	body = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(body), "\uFEFF"))
-	if strings.HasPrefix(body, "{") || strings.HasPrefix(body, "[") || strings.Contains(body, "://") {
+	if clashCandidate(body) || strings.HasPrefix(body, "{") || strings.HasPrefix(body, "[") || strings.Contains(body, "://") {
 		return body, nil
 	}
 	body = strings.Map(func(r rune) rune { if unicode.IsSpace(r) { return -1 }; return r }, body)
@@ -209,7 +209,12 @@ func inspectJSON(body string) (map[string]int, error) {
 func InspectSubscriptionBody(body string) (SubscriptionPreview, error) {
 	decoded, err := decodeSubscriptionBody(body)
 	if err != nil { return SubscriptionPreview{}, err }
-	if strings.HasPrefix(decoded, "{") || strings.HasPrefix(decoded, "[") {
+	if clashCandidate(decoded) {
+  lines,skipped,e:=ClashLinks(decoded);if e!=nil{return SubscriptionPreview{},e}
+  counts:=map[string]int{};for _,line:=range lines{d,_:=InspectLink(line);counts[d.Protocol]++}
+  return SubscriptionPreview{Format:"clash-yaml",Protocols:counts,Skipped:skipped},nil
+ }
+ if strings.HasPrefix(decoded, "{") || strings.HasPrefix(decoded, "[") {
 		if lines, skipped, err := StructuredLinks(decoded); err == nil {
    counts:=map[string]int{}
    for _,line:=range lines{d,_:=InspectLink(line);counts[d.Protocol]++}

@@ -158,6 +158,7 @@ func CatalogSubscriptionNodes(ctx context.Context,link string)([]string,int,erro
 }
 func CatalogBodyLinks(body string)([]string,int,error){
  decoded,err:=decodeSubscriptionBody(body);if err!=nil{return nil,0,err}
+ if clashCandidate(decoded){return ClashLinks(decoded)}
  if strings.HasPrefix(decoded,"{")||strings.HasPrefix(decoded,"["){return StructuredLinks(decoded)}
  return parseLineSubscription(decoded)
 }

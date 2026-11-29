@@ -72,7 +72,11 @@ func desktopNode(line string) (map[string]any, error) {
 		return nil, unavailable
 	}
 	n := map[string]any{"name": "Nexus tunnel", "type": u.Scheme, "server": u.Hostname(), "port": port, "network": transport, "tls": true, "skip-cert-verify": false}
-	if u.Scheme == "trojan" {
+	if udp:=q.Get("udp");udp!=""{
+  if udp!="true"&&udp!="false"{return nil,unavailable}
+  n["udp"]=udp=="true"
+ }
+ if u.Scheme == "trojan" {
 		n["password"] = u.User.Username()
 		if q.Get("sni") != "" {
 			n["sni"] = q.Get("sni")
