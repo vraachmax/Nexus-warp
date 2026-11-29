@@ -18,7 +18,7 @@ public partial class MainWindow : Window
     private Process? backend;
     private string? token;
     private string previousId = "";
-    private bool busy, prepared, hyperv, admin;
+    private bool busy, prepared, hyperv, admin, ready;
     private string currentPage = "vpn";
     private string spaceStatus = "Состояние пространства не проверено";
     private sealed record VpnProfile(string Name, string Label);
@@ -67,6 +67,7 @@ public partial class MainWindow : Window
                 await Task.Delay(200);
             }
             if (string.IsNullOrEmpty(token)) throw new InvalidOperationException("Контроллер не ответил.");
+            ready = true;
             Controls.IsEnabled = true;
             ShowPage("vpn");
             await Run(RefreshVpn);
@@ -75,7 +76,7 @@ public partial class MainWindow : Window
     }
     private async Task Run(Func<Task> work)
     {
-        if (busy) return;
+        if (busy || !ready) return;
         busy = true; Controls.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
         try { await work(); }
         catch (Exception ex) { Notice.Text = ex.Message; }

@@ -17,3 +17,8 @@ Current actions: import/list subscription nodes, restore saved node selection wh
 - Verify no direct-route fallback from guest when upstream unavailable, DNS/IPv6 policy, host reboot, stale node and process crash. No status claims based solely on a running process.
 - Design server list, subscription overview, tray, latency measurements, connection diagnostics, workspace launcher and settings as separate native views. Avoid representing unmeasured latency or unverified locations.
 - Reproducible clean installer, dependency verification, code signing, and VM lifecycle tests. Do not replace existing release until tested.
+
+## 0.6 preview packaging
+Separate native-only host launcher, self-contained .NET 8 runtime and existing controller/guest media. CI produces a ZIP and NSIS installer named NEXUS-Native, without replacing the legacy package. Portable entry point: native/NEXUS-Desktop.exe. The guest browser still uses WebView2, not the host WPF shell. Installer does not install WireGuard automatically; WireGuard profile operations require the official Windows client to be installed separately. Uninstall removes installed program files, not user VM/profile data; stop networking before uninstalling. No code signing or clean-machine install verification yet.
+
+VPN Hub and AI Space are distinct native views. HTTPS preview/listing is shared, but the system VPN page currently activates WireGuard profiles only. TUN for subscription nodes, independent privileged service, and complete setup automation are outstanding.
