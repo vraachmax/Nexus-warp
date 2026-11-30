@@ -110,7 +110,8 @@ func stopTunLocked(s *tunSession)error{
  select{case <-s.done:case <-time.After(5*time.Second):return errors.New("Движок не остановился; требуется диагностика")}
  if currentTun==s{currentTun=nil}
  if !waitTunDown()||checkNoTunRoutes()!=nil{recoveryPending=true;tunNotice="Остались маршруты или адаптер NEXUS; требуется диагностика Windows";return errors.New(tunNotice)}
- if e:=clearTunJournal(recoveryRoot);e!=nil{recoveryPending=true;return e}
+ recoverTun(recoveryRoot)
+ if recoveryPending{return errors.New(recoveryNotice)}
  recoveryPending=false
  recoveryNotice=""
  tunNotice="Туннель остановлен; обычная сеть может быть доступна"
@@ -142,7 +143,8 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
  if engine=="xray"{check=exec.CommandContext(ctx,core,"run","-test","-config",path);check.Dir=dir}else{check=exec.CommandContext(ctx,core,"-t","-d",dir,"-f",path)}
  if check.Run()!=nil{return errors.New("Выбранный движок отклонил конфигурацию TUN")}
  if validateOnly{return nil}
- if e=saveTunJournal(recoveryRoot,dir,owner,engine);e!=nil{return e}
+ dns,e:=physicalDNSDigest();if e!=nil{return e}
+ if e=saveTunJournal(recoveryRoot,dir,owner,engine,dns);e!=nil{return e}
  recoveryPending=true
  lease.Close()
  if engine=="xray"{s.cmd=exec.Command(core,"run","-config",path);s.cmd.Dir=filepath.Dir(core);prepareXrayProcess(s.cmd)}else{s.cmd=exec.Command(core,"-d",dir,"-f",path)}

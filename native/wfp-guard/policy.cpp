@@ -82,8 +82,8 @@ static DWORD inspect(HANDLE engine,int &count){
  return ERROR_SUCCESS;
 }
 static DWORD clear(HANDLE engine){
- int count=0;DWORD e=inspect(engine,count);if(e)return e;
- e=FwpmTransactionBegin0(engine,0);if(e)return e;
+ DWORD e=FwpmTransactionBegin0(engine,0);if(e)return e;
+ int count=0;e=inspect(engine,count);
  for(unsigned i=0;!e&&i<8;++i){GUID key=ruleKey(i);e=FwpmFilterDeleteByKey0(engine,&key);if(e==FWP_E_FILTER_NOT_FOUND)e=0;}
  if(!e){e=FwpmSubLayerDeleteByKey0(engine,&sub);if(e==FWP_E_SUBLAYER_NOT_FOUND)e=0;}
  if(e){FwpmTransactionAbort0(engine);return e;}e=FwpmTransactionCommit0(engine);if(e)FwpmTransactionAbort0(engine);return e;

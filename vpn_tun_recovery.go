@@ -10,15 +10,15 @@ import (
 
 // Only record ownership of NEXUS's own runtime directory; never persist
 // arbitrary interface commands, credentials, routes or provider config.
-type tunJournal struct {Version int; RuntimeDir,Owner,Engine string; Started time.Time}
+type tunJournal struct {Version int; RuntimeDir,Owner,Engine string; Started time.Time; PhysicalDNS string `json:",omitempty"`}
 var recoveryRoot string
 var recoveryPending bool
 var recoveryNotice string
 func journalPath(root string)string{return filepath.Join(root,"tun-session.json")}
-func saveTunJournal(root,dir,owner,engine string)error{
+func saveTunJournal(root,dir,owner,engine,dns string)error{
  if root==""{return errors.New("Нет каталога восстановления TUN")}
  rel,e:=filepath.Rel(root,dir);if e!=nil||!validTunRuntime(rel){return errors.New("Неверный каталог TUN")}
- raw,e:=json.Marshal(tunJournal{1,rel,owner,engine,time.Now().UTC()});if e!=nil{return e}
+ raw,e:=json.Marshal(tunJournal{2,rel,owner,engine,time.Now().UTC(),dns});if e!=nil{return e}
  return writeSubscription(journalPath(root),raw)
 }
 func validTunRuntime(rel string)bool{
@@ -35,7 +35,7 @@ func validTunRuntime(rel string)bool{
 func readTunJournal(root string)(tunJournal,error){
  var j tunJournal
  b,e:=os.ReadFile(journalPath(root));if e!=nil{return j,e}
- if len(b)>4096||json.Unmarshal(b,&j)!=nil||j.Version!=1||!validTunRuntime(j.RuntimeDir)||(j.Engine!="xray"&&j.Engine!="mihomo"){return j,errors.New("Повреждён журнал TUN")}
+ if len(b)>4096||json.Unmarshal(b,&j)!=nil||(j.Version!=1&&(j.Version!=2||len(j.PhysicalDNS)!=64))||!validTunRuntime(j.RuntimeDir)||(j.Engine!="xray"&&j.Engine!="mihomo"){return j,errors.New("Повреждён журнал TUN")}
  return j,nil
 }
 func clearTunJournal(root string)error{
@@ -52,6 +52,10 @@ func recoverTun(root string){
  if tunAdapterUp(){recoveryNotice="После аварии остался активный адаптер NEXUS. Требуется диагностика; новое подключение заблокировано.";return}
  // Check best routes for remnants on the NEXUS alias before deleting secrets.
  if e=checkNoTunRoutes();e!=nil{recoveryNotice="После аварии не удалось подтвердить очистку маршрутов NEXUS. Новое подключение заблокировано.";return}
+ if j.Version==2{
+  current,err:=physicalDNSDigest()
+  if err!=nil||current!=j.PhysicalDNS{recoveryNotice="DNS физических интерфейсов отличается от исходного или недоступен. Проверьте конфигурацию сети и повторите отключение.";return}
+ }
  if e=os.RemoveAll(filepath.Join(root,j.RuntimeDir));e!=nil{recoveryNotice="Не удалось удалить временную конфигурацию NEXUS.";return}
  if e=clearTunJournal(root);e!=nil{recoveryNotice="Не удалось удалить журнал восстановления.";return}
  recoveryPending=false
