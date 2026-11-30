@@ -1,6 +1,7 @@
 """Windows-only route-limited live Xray TUN fixture. No public endpoint,
 no production credentials, no default route changes. Run only in disposable CI.
 """
+from contextlib import ExitStack
 import ctypes
 from ctypes import wintypes
 import http.client
@@ -73,6 +74,7 @@ def main(core, crash=False):
     if os.name != "nt":
         raise RuntimeError("Windows runner required")
     core = Path(core).resolve(strict=True)
+    mihomo = core.name.lower() == "mihomo.exe"
     assert core.with_name("wintun.dll").is_file(), "packaged Wintun missing"
     if test_routes() or own_adapters():
         raise RuntimeError("fixture route or adapter already exists; abort")
@@ -99,7 +101,7 @@ def main(core, crash=False):
     child = None
     graceful = False
     try:
-        with tempfile.TemporaryDirectory(prefix="nexus-xray-tun-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="nexus-tun-") as tmp, ExitStack() as stack:
             # The only route points to a reserved benchmark address. Freedom
             # redirect is TEST ONLY: proof packets reach Xray and the local HTTP
             # fixture, never a production config or remote subscription.
@@ -113,11 +115,35 @@ def main(core, crash=False):
                     "redirect":f"127.0.0.1:{server.server_port}"}}],
                 "routing":{"rules":[{"type":"field","inboundTag":["test-tun"],"outboundTag":"fixture"}]}
             }
+            if mihomo:
+                with socket.socket() as reservation:
+                    reservation.bind(("127.0.0.1", 0))
+                    proxy_port = reservation.getsockname()[1]
+                upstream_path = Path(tmp) / "upstream.json"
+                upstream_path.write_text(json.dumps({
+                    "inbounds": [{"listen": "127.0.0.1", "port": proxy_port, "protocol": "socks",
+                                  "settings": {"auth": "noauth", "udp": True, "ip": "127.0.0.1"}}],
+                    "outbounds": config["outbounds"],
+                }), encoding="utf-8")
+                upstream = subprocess.Popen([str(core.with_name("xray.exe")), "run", "-config", str(upstream_path)])
+                stack.callback(upstream.wait, 10)
+                stack.callback(upstream.kill)
+                config = {
+                    "mode": "rule", "ipv6": False,
+                    "tun": {"enable": True, "device": NAME, "stack": "mixed", "auto-route": True,
+                            "auto-detect-interface": True, "route-address": [PREFIX],
+                            "inet4-address": [GATEWAY]},
+                    "proxies": [{"name": "fixture", "type": "socks5", "server": "127.0.0.1",
+                                 "port": proxy_port, "udp": True}],
+                    "rules": ["MATCH,fixture"],
+                }
             path = Path(tmp) / "config.json"
             path.write_text(json.dumps(config), encoding="utf-8")
-            subprocess.run([str(core),"run","-test","-config",str(path)], check=True, timeout=20)
+            args = ["-d", tmp, "-f", str(path)] if mihomo else ["run", "-config", str(path)]
+            check = ["-t", *args] if mihomo else ["run", "-test", "-config", str(path)]
+            subprocess.run([str(core), *check], check=True, timeout=20)
             with (Path(tmp) / "engine.log").open("wb") as log:
-                child = subprocess.Popen([str(core),"run","-config",str(path)],
+                child = subprocess.Popen([str(core), *args],
                     cwd=str(core.parent), stdout=log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NEW_CONSOLE)
                 try:
@@ -125,7 +151,7 @@ def main(core, crash=False):
                     received = False
                     while time.monotonic() < deadline:
                         if child.poll() is not None:
-                            raise RuntimeError("Xray exited before fixture traffic")
+                            raise RuntimeError("Engine exited before fixture traffic")
                         if test_routes() == 1 and own_adapters() == 1:
                             if default_routes() != baseline:
                                 raise RuntimeError("Default routes changed")
@@ -171,12 +197,12 @@ def main(core, crash=False):
         while time.monotonic() < deadline and (test_routes() or own_adapters()):
             time.sleep(0.5)
         if test_routes() or own_adapters():
-            raise RuntimeError("Xray left a fixture route or active adapter")
+            raise RuntimeError("Engine left a fixture route or active adapter")
         if default_routes() != baseline:
             raise RuntimeError("Default routes not restored")
     if not graceful:
         raise RuntimeError("Graceful console signal shutdown failed")
-    print("PASS: Xray forced crash cleanup, unchanged default routes" if crash else "PASS: Xray graceful shutdown, fixture route cleanup, unchanged default routes")
+    print("PASS: Engine forced crash cleanup, unchanged default routes" if crash else "PASS: Engine graceful shutdown, fixture route cleanup, unchanged default routes")
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--signal-child":
