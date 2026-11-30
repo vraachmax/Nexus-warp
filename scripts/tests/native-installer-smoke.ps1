@@ -150,6 +150,39 @@ try {
     $afterGui = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
     if ($afterGui.ProcessId -ne $servicePid -or $afterGui.State -ne 'Running') { throw 'GUI exit stopped controller' }
     Write-Host 'PASS: native GUI launch/close and controller survival'
+    # Disposable runner only. Arm through the installed service. Use a reserved
+    # address and stop the actual child before the connection could succeed.
+    $guard = Join-Path $installDir 'native\NexusWfpGuard.exe'
+    $ip = [Net.Dns]::GetHostAddresses('github.com') | Where-Object AddressFamily -eq InterNetwork | Select-Object -First 1
+    function Test-Probe {
+        $client = New-Object Net.Sockets.TcpClient
+        try { return $client.ConnectAsync($ip,443).Wait(2000) -and $client.Connected }
+        catch { return $false } finally { $client.Dispose() }
+    }
+    if (!(Test-Probe)) { throw 'TCP control unavailable before arming' }
+    $link = 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=tls#GuardSmoke'
+    $imported = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$link;consent=$true}
+    $row = @($imported.body.nodes | Where-Object label -eq 'GuardSmoke')
+    if ($row.Count -ne 1) { throw 'Protected test node missing' }
+    # Independent emergency cleanup if the worker loses contact with Actions.
+    $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 90; & '$guard' clear`"" -PassThru
+    try {
+        $request = Start-Job -ArgumentList ((Get-Item Function:\Invoke-Controller).Definition),$row[0].sourceID,$row[0].id -ScriptBlock {
+            param($definition,$source,$node)
+            Set-Item Function:\Invoke-Controller ([scriptblock]::Create($definition))
+            Invoke-Controller 'api/vpn-tun' 'POST' @{action='connect-protected';sourceID=$source;nodeID=$node;consent=$true}
+        }
+        $deadline = (Get-Date).AddSeconds(24)
+        do {
+            $count = & $guard status
+            $engine = Get-Process -Name xray -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $installDir 'native\xray.exe')
+            if ($engine -and $count -in @('5','7')) { break }
+            Start-Sleep -Milliseconds 100
+        } until ((Get-Date) -gt $deadline)
+        if (!$engine -or $count -notin @('5','7')) { throw 'Service failed to pre-arm and launch verified Xray' }
+        $engine | Stop-Process -Force
+        Wait-Job $request -Timeout 18 | Out-Null
+        if ((Test-Probe) -or (& $guard status) -notin @('5','7')) { throw 'Guard lost after engine exit' }
     # Explicitly simulate a service process crash, then require SCM recovery.
     Stop-Process -Id $servicePid -Force
     $deadline = (Get-Date).AddSeconds(45)
@@ -160,6 +193,14 @@ try {
     if ($restarted.State -ne 'Running' -or !$restarted.ProcessId -or $restarted.ProcessId -eq $servicePid) { throw 'SCM recovery failed' }
     $afterCrash = Invoke-Controller 'api/status' 'GET' $null
     if ($afterCrash.status -ne 200) { throw 'IPC unavailable after service recovery' }
+    if ((Test-Probe) -or (& $guard status) -notin @('5','7')) { throw 'Guard lost after service exit' }
+    $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
+    if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Intentional disconnect failed to restore TCP' }
+    Write-Host 'PASS: installed controller pre-arm, crash persistence, IPv4 TCP denial and authorized release'
+    } finally {
+        & $guard clear
+        if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
+    }
     Write-Host 'PASS: installer, SCM, IPC, GUI lifecycle and service crash recovery'
 } finally {
     $uninstaller = Join-Path $installDir 'Uninstall.exe'

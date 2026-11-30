@@ -10,15 +10,16 @@ import (
 
 // Only record ownership of NEXUS's own runtime directory; never persist
 // arbitrary interface commands, credentials, routes or provider config.
-type tunJournal struct {Version int; RuntimeDir,Owner,Engine string; Started time.Time; PhysicalDNS string `json:",omitempty"`}
+type tunJournal struct {Version int; RuntimeDir,Owner,Engine string; Started time.Time; PhysicalDNS string `json:",omitempty"`; Guard bool `json:",omitempty"`}
 var recoveryRoot string
 var recoveryPending bool
 var recoveryNotice string
 func journalPath(root string)string{return filepath.Join(root,"tun-session.json")}
-func saveTunJournal(root,dir,owner,engine,dns string)error{
+func saveTunJournal(root,dir,owner,engine,dns string,guard bool)error{
  if root==""{return errors.New("Нет каталога восстановления TUN")}
  rel,e:=filepath.Rel(root,dir);if e!=nil||!validTunRuntime(rel){return errors.New("Неверный каталог TUN")}
- raw,e:=json.Marshal(tunJournal{2,rel,owner,engine,time.Now().UTC(),dns});if e!=nil{return e}
+ version:=2;if guard{version=3}
+ raw,e:=json.Marshal(tunJournal{version,rel,owner,engine,time.Now().UTC(),dns,guard});if e!=nil{return e}
  return writeSubscription(journalPath(root),raw)
 }
 func validTunRuntime(rel string)bool{
@@ -35,7 +36,7 @@ func validTunRuntime(rel string)bool{
 func readTunJournal(root string)(tunJournal,error){
  var j tunJournal
  b,e:=os.ReadFile(journalPath(root));if e!=nil{return j,e}
- if len(b)>4096||json.Unmarshal(b,&j)!=nil||(j.Version!=1&&(j.Version!=2||len(j.PhysicalDNS)!=64))||!validTunRuntime(j.RuntimeDir)||(j.Engine!="xray"&&j.Engine!="mihomo"){return j,errors.New("Повреждён журнал TUN")}
+ if len(b)>4096||json.Unmarshal(b,&j)!=nil||(j.Version!=1&&((j.Version!=2&&j.Version!=3)||len(j.PhysicalDNS)!=64))||(j.Guard!=(j.Version==3))||!validTunRuntime(j.RuntimeDir)||(j.Engine!="xray"&&j.Engine!="mihomo"){return j,errors.New("Повреждён журнал TUN")}
  return j,nil
 }
 func clearTunJournal(root string)error{
@@ -43,20 +44,26 @@ func clearTunJournal(root string)error{
 }
 // Caller holds tunMu (or runs during service initialization).
 // No global reset, no deletion of another adapter, no forced DNS changes.
-func recoverTun(root string){
+func recoverTun(root string){recoverTunFor(root,"")}
+func recoverTunFor(root,disconnectOwner string){
  recoveryRoot=root
  j,e:=readTunJournal(root)
  if os.IsNotExist(e){recoveryPending=false;recoveryNotice="";return}
  recoveryPending=true
  if e!=nil{recoveryNotice="Журнал аварии повреждён; требуется диагностика. Сеть не изменялась.";return}
+ if j.Guard && (disconnectOwner=="" || disconnectOwner!=j.Owner){
+  recoveryNotice="Защищённая сессия прервана. Для снятия правил WFP требуется отключение владельцем."
+  return
+ }
  if tunAdapterUp(){recoveryNotice="После аварии остался активный адаптер NEXUS. Требуется диагностика; новое подключение заблокировано.";return}
  // Check best routes for remnants on the NEXUS alias before deleting secrets.
  if e=checkNoTunRoutes();e!=nil{recoveryNotice="После аварии не удалось подтвердить очистку маршрутов NEXUS. Новое подключение заблокировано.";return}
- if j.Version==2{
+ if j.Version>=2{
   current,err:=physicalDNSDigest()
   if err!=nil||current!=j.PhysicalDNS{recoveryNotice="DNS физических интерфейсов отличается от исходного или недоступен. Проверьте конфигурацию сети и повторите отключение.";return}
  }
  if e=os.RemoveAll(filepath.Join(root,j.RuntimeDir));e!=nil{recoveryNotice="Не удалось удалить временную конфигурацию NEXUS.";return}
+ if j.Guard && runTunGuard("clear")!=nil{recoveryNotice="Не удалось снять правила WFP NEXUS. Повторите отключение.";return}
  if e=clearTunJournal(root);e!=nil{recoveryNotice="Не удалось удалить журнал восстановления.";return}
  recoveryPending=false
  recoveryNotice="Обнаружена аварийная остановка. Временная конфигурация удалена; активный адаптер и маршруты NEXUS не обнаружены. Исходная сеть и DNS требуют проверки."

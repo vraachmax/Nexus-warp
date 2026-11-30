@@ -23,7 +23,7 @@ New-Item -ItemType Directory -Path $stage | Out-Null
 try {
  $bundle=Join-Path $stage 'bundle'
  Expand-Archive -LiteralPath $source -DestinationPath $bundle
- $owned=@('NEXUS-Desktop.exe','NEXUS-Connect.exe')
+ $owned=@('NEXUS-Desktop.exe','NEXUS-Connect.exe','NexusWfpGuard.exe')
  $external=@('xray.exe','mihomo.exe','wintun.dll')
  $before=@{}
  foreach ($name in $external) { $before[$name]=(Get-FileHash (Join-Path $bundle "native\$name") -Algorithm SHA256).Hash }

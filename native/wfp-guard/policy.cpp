@@ -1,21 +1,27 @@
 // NEXUS WFP policy candidate: common rule construction, transactional writes.
-// This translation unit is exercised by a route-safe CI fixture, NOT distributed
-// or activated on users' machines until packet-level and recovery gates pass.
+// NEXUS_GUARD builds the service helper. The fixture has separate object keys.
 #define WIN32_LEAN_AND_MEAN
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <initguid.h>
 #include <fwpmu.h>
+#include <netioapi.h>
+#include <cwchar>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <vector>
 #pragma comment(lib,"fwpuclnt.lib")
 #pragma comment(lib,"ws2_32.lib")
 namespace nexus {
+#if defined(NEXUS_GUARD)
+static const GUID sub={0x1d79c7a6,0xc336,0x4abc,{0x84,0x36,0xc0,0x49,0x20,0xb3,0xba,0x70}};
+#else
 static const GUID sub={0x4ab6c39d,0x24e6,0x481e,{0xa2,0x9f,0x38,0x27,0x11,0xac,0x4d,0x70}};
-static wchar_t subName[]=L"NEXUS WFP policy candidate fixture";
-static wchar_t ruleName[]=L"NEXUS scoped test policy";
+#endif
+static wchar_t subName[]=L"NEXUS VPN outbound policy";
+static wchar_t ruleName[]=L"NEXUS outbound rule";
 static constexpr UINT16 endpointPort=51994, deniedPort=51995;
 static GUID ruleKey(unsigned i){GUID g=sub;g.Data4[7]=static_cast<BYTE>(0x71+i);return g;}
 static FWPM_FILTER_CONDITION0 port(UINT16 value){
@@ -48,14 +54,19 @@ static DWORD add(HANDLE engine,unsigned index,bool v6,bool allow,std::vector<FWP
  f.numFilterConditions=static_cast<UINT32>(cond.size());f.filterCondition=cond.empty()?nullptr:cond.data();
  return FwpmFilterAdd0(engine,&f,nullptr,nullptr);
 }
-// Production ALE rule planner. Deliberately not invoked by the fixture CLI.
+// Production ALE rule planner used by the experimental protected IPC operation.
 // It needs an independent packet-level policy, service integration, strict
 // endpoint resolution, network bootstrap and recovery tests before deployment.
 // The chosen endpoint is a numeric IP and one transport port, appId comes from
 // the checksum-verified engine executable; no generic application exemption.
 [[maybe_unused]] static DWORD installProductionALE(HANDLE engine,bool endpointV6,
- FWP_BYTE_ARRAY16 &endpoint6,UINT32 endpoint4,UINT16 endpoint,FWP_BYTE_BLOB *appId,UINT64 *tunLuid){
- if(!appId||!endpoint)return ERROR_INVALID_PARAMETER;
+ FWP_BYTE_ARRAY16 &endpoint6,UINT32 endpoint4,UINT16 endpoint,UINT8 protocol,FWP_BYTE_BLOB *appId,UINT64 *tunLuid){
+ if(!appId||!endpoint||(protocol!=IPPROTO_TCP && protocol!=IPPROTO_UDP))return ERROR_INVALID_PARAMETER;
+ FWPM_FILTER_CONDITION0 transport{};
+ transport.fieldKey=FWPM_CONDITION_IP_PROTOCOL;
+ transport.matchType=FWP_MATCH_EQUAL;
+ transport.conditionValue.type=FWP_UINT8;
+ transport.conditionValue.uint8=protocol;
  DWORD e=FwpmTransactionBegin0(engine,0);if(e)return e;
  FWPM_SUBLAYER0 sl{};sl.subLayerKey=sub;sl.displayData.name=subName;sl.flags=FWPM_SUBLAYER_FLAG_PERSISTENT;sl.weight=0x7f01;
  e=FwpmSubLayerAdd0(engine,&sl,nullptr);
@@ -63,7 +74,7 @@ static DWORD add(HANDLE engine,unsigned index,bool v6,bool allow,std::vector<FWP
   const bool v6=i!=0;
   e=add(engine,i*4,v6,false,{});
   if(!e)e=add(engine,i*4+1,v6,true,{loopback()});
-  if(!e&&endpointV6==v6)e=add(engine,i*4+2,v6,true,{app(appId),address(v6,endpoint6,endpoint4),port(endpoint)});
+  if(!e&&endpointV6==v6)e=add(engine,i*4+2,v6,true,{app(appId),address(v6,endpoint6,endpoint4),port(endpoint),transport});
   if(!e&&tunLuid)e=add(engine,i*4+3,v6,true,{iface(*tunLuid)});
  }
  if(e){FwpmTransactionAbort0(engine);return e;}
@@ -88,6 +99,7 @@ static DWORD clear(HANDLE engine){
  if(!e){e=FwpmSubLayerDeleteByKey0(engine,&sub);if(e==FWP_E_SUBLAYER_NOT_FOUND)e=0;}
  if(e){FwpmTransactionAbort0(engine);return e;}e=FwpmTransactionCommit0(engine);if(e)FwpmTransactionAbort0(engine);return e;
 }
+#ifndef NEXUS_GUARD
 static DWORD armFixture(HANDLE engine){
  wchar_t path[32768]{};DWORD len=GetModuleFileNameW(nullptr,path,32768);if(!len||len>=32768)return ERROR_INVALID_NAME;
  FWP_BYTE_BLOB *appId=nullptr;DWORD e=FwpmGetAppIdFromFileName0(path,&appId);if(e)return e;
@@ -146,3 +158,50 @@ int main(int argc,char **argv){
  if(arm){std::puts("ARMED");std::fflush(stdout);Sleep(INFINITE);}
  return 0;
 }
+#else
+// The service has already checked the core checksum and validated its config.
+static DWORD arm(HANDLE engine,wchar_t **args){
+ IN_ADDR v4{};
+ FWP_BYTE_ARRAY16 v6{};
+ bool ipv6=InetPtonW(AF_INET6,args[1],&v6)==1;
+ if(!ipv6 && InetPtonW(AF_INET,args[1],&v4)!=1)return ERROR_INVALID_ADDRESS;
+ wchar_t *end=nullptr;
+ unsigned long portNumber=wcstoul(args[2],&end,10);
+ if(*end || !portNumber || portNumber>65535)return ERROR_INVALID_PARAMETER;
+ UINT8 protocol=wcscmp(args[3],L"tcp")==0?IPPROTO_TCP:wcscmp(args[3],L"udp")==0?IPPROTO_UDP:0;
+ FWP_BYTE_BLOB *appId=nullptr;
+ DWORD e=FwpmGetAppIdFromFileName0(args[0],&appId);
+ if(e)return e;
+ e=installProductionALE(engine,ipv6,v6,ntohl(v4.S_un.S_addr),static_cast<UINT16>(portNumber),protocol,appId,nullptr);
+ FwpmFreeMemory0(reinterpret_cast<void**>(&appId));
+ return e;
+}
+static DWORD bindTun(HANDLE engine){
+ NET_LUID luid{};
+ DWORD e=ConvertInterfaceAliasToLuid(L"NexusVPN",&luid);
+ if(e)return e;
+ e=FwpmTransactionBegin0(engine,0);if(e)return e;
+ int count=0;e=inspect(engine,count);
+ if(!e && count!=5)e=ERROR_INVALID_STATE;
+ if(!e)e=add(engine,3,false,true,{iface(luid.Value)});
+ if(!e)e=add(engine,7,true,true,{iface(luid.Value)});
+ if(e){FwpmTransactionAbort0(engine);return e;}
+ return FwpmTransactionCommit0(engine);
+}
+}
+int wmain(int argc,wchar_t **argv){
+ using namespace nexus;
+ if(argc<2)return 2;
+ HANDLE engine=nullptr;
+ DWORD e=FwpmEngineOpen0(nullptr,RPC_C_AUTHN_WINNT,nullptr,nullptr,&engine);
+ if(e)return 1;
+ if(argc==6 && !wcscmp(argv[1],L"arm"))e=arm(engine,argv+2);
+ else if(argc==2 && !wcscmp(argv[1],L"bind"))e=bindTun(engine);
+ else if(argc==2 && !wcscmp(argv[1],L"status")){int count=0;e=inspect(engine,count);if(!e)std::printf("%d\n",count);}
+ else if(argc==2 && !wcscmp(argv[1],L"clear"))e=clear(engine);
+ else e=ERROR_INVALID_PARAMETER;
+ FwpmEngineClose0(engine);
+ if(e)std::fprintf(stderr,"WFP error %lu\n",e);
+ return e?1:0;
+}
+#endif

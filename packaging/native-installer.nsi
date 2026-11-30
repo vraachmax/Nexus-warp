@@ -53,6 +53,14 @@ Section "Uninstall"
   StrCmp $0 0 removed
   Abort "Не удалось удалить службу NEXUS."
   removed:
+  ClearErrors
+  ExecWait '"$INSTDIR\native\NexusWfpGuard.exe" clear' $0
+  IfErrors cleanupfailed
+  StrCmp $0 0 cleanupdone
+  cleanupfailed:
+  SetErrorLevel 1
+  Abort "Не удалось удалить фильтры WFP NEXUS. Повторите удаление."
+  cleanupdone:
   Delete "$SMPROGRAMS\NEXUS Native\NEXUS.lnk"
   RMDir "$SMPROGRAMS\NEXUS Native"
   RMDir /r "$INSTDIR\native"
