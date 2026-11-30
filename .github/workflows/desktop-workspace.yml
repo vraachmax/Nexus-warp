@@ -38,6 +38,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'WFP fixture compile failed' }
           python scripts/tests/wfp-persistence.py $out
           if ($LASTEXITCODE -ne 0) { throw 'WFP fixture failed' }
+          $out = Join-Path $env:RUNNER_TEMP 'nexus-wfp-policy.exe'
+          $command = 'call "' + $vc + '" >nul && cl /nologo /EHsc /W4 /std:c++17 /Fe:"' + $out + '" native\\wfp-guard\\policy.cpp fwpuclnt.lib ws2_32.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw 'WFP policy compile failed' }
+          python scripts/tests/wfp-policy.py $out
+          if ($LASTEXITCODE -ne 0) { throw 'WFP exact exception fixture failed' }
       - name: Validate guest scripts, Windows preflight and account scope
         shell: powershell
         run: |

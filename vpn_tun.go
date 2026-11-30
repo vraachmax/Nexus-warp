@@ -34,6 +34,8 @@ type tunSession struct {
  started time.Time
  delay int
  routes routeSamples
+ routeChecked time.Time
+ routeHealthy bool
 }
 
 // All routes and DNS policy are generated here. Provider objects cannot
@@ -159,7 +161,7 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
   if tunAdapterUp(){
    probeCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
    delay,err:=tunProbe(probeCtx,s);cancel()
-   if err==nil{routes,e:=sampleTunRoutes();if e==nil&&routes.IPv4&&routes.IPv6{s.routes=routes;s.delay=delay;s.started=time.Now();recoveryPending=false;tunNotice="Адаптер активен; HTTPS через узел и выбор контрольных маршрутов IPv4/IPv6 подтверждены. Утечки и Kill Switch ещё не проверены.";return nil}}
+   if err==nil{routes,e:=sampleTunRoutes();if e==nil&&routes.IPv4&&routes.IPv6{s.routes=routes;s.delay=delay;s.started=time.Now();s.routeChecked=s.started;s.routeHealthy=true;recoveryPending=false;go monitorTunRoutes(s);tunNotice="Адаптер активен; HTTPS через узел и выбор контрольных маршрутов IPv4/IPv6 подтверждены. Утечки и Kill Switch ещё не проверены.";return nil}}
   }
   time.Sleep(150*time.Millisecond)
  }
@@ -173,11 +175,12 @@ func tunStateLocked(owner string)map[string]any{
  if s==nil{return state}
  select{case <-s.done:return state;default:}
  if s.owner!=owner{state["occupied"]=true;state["notice"]="VPN запущен другим авторизованным аккаунтом";return state}
- state["active"]=tunAdapterUp()&&!s.started.IsZero()
+ state["active"]=tunAdapterUp()&&!s.started.IsZero()&&freshTunRoutes(s,time.Now())
  state["nodeID"]=s.id;state["label"]=s.label;state["delay"]=s.delay;state["engine"]=s.engine
  state["routeSampleIPv4"]=s.routes.IPv4;state["routeSampleIPv6"]=s.routes.IPv6
+ state["routeHealthy"]=freshTunRoutes(s,time.Now())
  if !s.started.IsZero(){state["seconds"]=int(time.Since(s.started).Seconds())}
- if state["active"]==false{state["notice"]="Движок запущен, но адаптер не подтверждён. Отключите туннель и проверьте сеть."}
+ if state["active"]==false{state["notice"]="Маршрут или адаптер не подтверждён. Отключите туннель и проверьте сеть. Kill Switch ещё не активирован."}
  return state
 }
 
