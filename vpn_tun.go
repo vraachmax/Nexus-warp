@@ -41,15 +41,24 @@ type tunSession struct {
 
 // All routes and DNS policy are generated here. Provider objects cannot
 // supply listeners or routes. This is ordinary VPN, not a verified kill switch.
-func tunConfig(node map[string]any,controller,secret string) ([]byte,error){
+func tunConfig(node map[string]any,controller,secret string,bypassRU bool) ([]byte,error){
  if node["name"]!="Nexus tunnel" || controller=="" || secret==""{return nil,errors.New("invalid tunnel configuration")}
- return json.Marshal(map[string]any{
+ rules:=[]string{"MATCH,Nexus tunnel"}
+ if bypassRU{rules=append([]string{"DOMAIN-SUFFIX,ru,DIRECT"},rules...)}
+ config:=map[string]any{
  "mode":"rule","log-level":"silent","allow-lan":false,"ipv6":true,
  "external-controller":controller,"secret":secret,
  "tun":map[string]any{"enable":true,"device":tunDevice,"stack":"mixed","auto-route":true,"strict-route":true,"auto-detect-interface":true,"dns-hijack":[]string{"any:53","tcp://any:53"},"inet6-address":[]string{"fdfe:dcba:9876::1/126"}},
  "dns":map[string]any{"enable":true,"ipv6":true,"enhanced-mode":"fake-ip","fake-ip-range":"198.18.0.1/16","default-nameserver":[]string{"1.1.1.1"},"proxy-server-nameserver":[]string{"https://1.1.1.1/dns-query"},"nameserver":[]string{"https://1.1.1.1/dns-query#Nexus tunnel"}},
- "proxies":[]any{node},"rules":[]string{"MATCH,Nexus tunnel"},
- })
+ "proxies":[]any{node},"rules":rules,
+ }
+ if bypassRU {
+  config["sniffer"]=map[string]any{
+   "enable":true,"parse-pure-ip":true,"override-destination":true,
+   "sniff":map[string]any{"HTTP":map[string]any{"ports":[]string{"1-65535"}},"TLS":map[string]any{"ports":[]string{"1-65535"}},"QUIC":map[string]any{"ports":[]int{443}}},
+  }
+ }
+ return json.Marshal(config)
 }
 func verifiedTunCore()(string,error){
  exe,e:=os.Executable();if e!=nil{return "",e}
@@ -134,7 +143,7 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
  var token [32]byte;if _,e=rand.Read(token[:]);e!=nil{return e}
  s:=&tunSession{owner:owner,id:id,label:label,dir:dir,controller:lease.Addr().String(),secret:hex.EncodeToString(token[:]),done:make(chan struct{}),engine:engine,guarded:guarded}
  var config []byte
- if engine=="xray"{config,e=xrayConfig(node,lease.Addr().(*net.TCPAddr).Port,s.secret)}else{config,e=tunConfig(node,s.controller,s.secret)}
+ if engine=="xray"{config,e=xrayConfig(node,lease.Addr().(*net.TCPAddr).Port,s.secret,!guarded)}else{config,e=tunConfig(node,s.controller,s.secret,!guarded)}
  if e!=nil{return e}
  path:=filepath.Join(dir,"config.json")
  if os.WriteFile(path,config,0600)!=nil{return errors.New("Не удалось создать конфигурацию TUN")}

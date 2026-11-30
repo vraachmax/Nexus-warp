@@ -107,8 +107,8 @@ func selectTunEngine(n map[string]any)string{
  if _,e:=xrayOutbound(n);e==nil{return "xray"}
  return "mihomo"
 }
-func xrayTunConfig(n map[string]any)([]byte,error){return xrayConfig(n,0,"")}
-func xrayConfig(n map[string]any,probePort int,secret string)([]byte,error){
+func xrayTunConfig(n map[string]any)([]byte,error){return xrayConfig(n,0,"",true)}
+func xrayConfig(n map[string]any,probePort int,secret string,bypassRU bool)([]byte,error){
  out,e:=xrayOutbound(n);if e!=nil{return nil,e}
  settings:=map[string]any{
   "name":tunDevice,"desc":"NEXUS","mtu":1500,
@@ -117,7 +117,15 @@ func xrayConfig(n map[string]any,probePort int,secret string)([]byte,error){
   "autoSystemRoutingTable":[]string{"0.0.0.0/0","::/0"},
   "autoOutboundsInterface":"auto","autoSystemWfpBlockLeak":[]string{"dns","misconfigtun"},
  }
- in:=[]any{map[string]any{"tag":"nexus-tun","protocol":"tun","settings":settings}}
+ tun:=map[string]any{"tag":"nexus-tun","protocol":"tun","settings":settings}
+ outbounds:=[]any{out}
+ var rules []any
+ if bypassRU{
+  tun["sniffing"]=map[string]any{"enabled":true,"destOverride":[]string{"http","tls","quic"}}
+  outbounds=append(outbounds,map[string]any{"tag":"nexus-direct","protocol":"freedom"})
+  rules=append(rules,map[string]any{"type":"field","inboundTag":[]string{"nexus-tun"},"domain":[]string{"domain:ru"},"outboundTag":"nexus-direct"})
+ }
+ in:=[]any{tun}
  tags:=[]string{"nexus-tun"}
  if probePort!=0{
   if probePort<1||probePort>65535||len(secret)!=64{return nil,errXrayUnsupported}
@@ -125,8 +133,8 @@ func xrayConfig(n map[string]any,probePort int,secret string)([]byte,error){
   tags=append(tags,"nexus-probe")
  }
  return json.Marshal(map[string]any{"log":map[string]string{"loglevel":"none"},
-  "inbounds":in,"outbounds":[]any{out},
-  "routing":map[string]any{"rules":[]any{map[string]any{"type":"field","inboundTag":tags,"outboundTag":"nexus-out"}}},
+  "inbounds":in,"outbounds":outbounds,
+  "routing":map[string]any{"rules":append(rules,map[string]any{"type":"field","inboundTag":tags,"outboundTag":"nexus-out"})},
  })
 }
 func validateXrayTun(ctx context.Context,root string,n map[string]any)error{
@@ -144,7 +152,7 @@ func validateXrayTun(ctx context.Context,root string,n map[string]any)error{
  return nil
 }
 
-// The probe is explicitly routed through the sole configured outbound.
+// The probe is explicitly routed through the selected VPN outbound.
 // It is evidence of proxy HTTPS connectivity, not full Windows route coverage.
 func xrayProbe(ctx context.Context,s *tunSession)(int,error){
  proxy:=&url.URL{Scheme:"http",Host:s.controller,User:url.UserPassword("nexus",s.secret)}

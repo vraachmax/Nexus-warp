@@ -132,6 +132,10 @@ jobs:
       - name: Exercise packaged Xray and Mihomo TUN on an isolated fixture route
         shell: pwsh
         run: |
+          $env:NEXUS_SPLIT_FIXTURE_DIR = Join-Path $env:RUNNER_TEMP 'split-policy'
+          New-Item -ItemType Directory -Path $env:NEXUS_SPLIT_FIXTURE_DIR | Out-Null
+          go test -count=1 -run '^TestDesktopSplitPolicy$' .
+          if ($LASTEXITCODE -ne 0) { throw 'Split routing configuration failed' }
           Expand-Archive native-artifact/NEXUS-Native-Windows-x64.zip -DestinationPath "$env:RUNNER_TEMP/nexus-xray-fixture" -Force
           python scripts/tests/xray-tun-live.py "$env:RUNNER_TEMP/nexus-xray-fixture/native/xray.exe"
           if ($LASTEXITCODE -ne 0) { throw "Graceful fixture failed" }

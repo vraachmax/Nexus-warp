@@ -10,7 +10,7 @@ func TestXrayNativeTunConfiguration(t *testing.T){
   b,e:=xrayTunConfig(n);if e!=nil{t.Fatal(e)}
   var c map[string]any;if json.Unmarshal(b,&c)!=nil{t.Fatal("invalid config")}
   in:=c["inbounds"].([]any);out:=c["outbounds"].([]any)
-  if len(in)!=1||len(out)!=1{t.Fatal("unexpected direct fallback or listener")}
+  if len(in)!=1||len(out)!=2{t.Fatal("unexpected direct fallback or listener")}
   v:=in[0].(map[string]any);if v["protocol"]!="tun"{t.Fatal("not native tun")}
   opts:=v["settings"].(map[string]any);if opts["autoOutboundsInterface"]!="auto"||len(opts["autoSystemRoutingTable"].([]any))!=2{t.Fatal("missing route settings")}
   o:=out[0].(map[string]any);if o["tag"]!="nexus-out"{t.Fatal("wrong outbound")}

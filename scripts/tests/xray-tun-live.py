@@ -137,6 +137,30 @@ def main(core, crash=False):
                                  "port": proxy_port, "udp": True}],
                     "rules": ["MATCH,fixture"],
                 }
+            # Apply the rules and domain detection from the actual desktop generator.
+            engine_name = "mihomo" if mihomo else "xray"
+            policy = json.loads((Path(os.environ["NEXUS_SPLIT_FIXTURE_DIR"]) / (engine_name + ".json")).read_text())
+            direct_token = secrets.token_hex(24)
+            class DirectHandler(Handler):
+                def do_GET(self):
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(direct_token.encode())
+            direct = stack.enter_context(http.server.ThreadingHTTPServer(("127.0.0.1", 0), DirectHandler))
+            threading.Thread(target=direct.serve_forever, daemon=True).start()
+            stack.callback(direct.shutdown)
+            host = "nested.fixture.ru"
+            if mihomo:
+                config["proxies"][0]["name"] = "Nexus tunnel"
+                config.update(rules=policy["rules"], sniffer=policy["sniffer"], hosts={host: "127.0.0.1"})
+            else:
+                config["inbounds"][0].update(tag="nexus-tun", sniffing=policy["inbounds"][0]["sniffing"])
+                config["outbounds"][0]["tag"] = "nexus-out"
+                # Use the engine's static DNS mapping for the isolated direct origin.
+                direct_out = policy["outbounds"][1]
+                direct_out["settings"] = {"domainStrategy": "UseIPv4"}
+                config["outbounds"].append(direct_out)
+                config.update(routing=policy["routing"], dns={"hosts": {host: "127.0.0.1"}})
             path = Path(tmp) / "config.json"
             path.write_text(json.dumps(config), encoding="utf-8")
             args = ["-d", tmp, "-f", str(path)] if mihomo else ["run", "-config", str(path)]
@@ -170,6 +194,17 @@ def main(core, crash=False):
                         time.sleep(0.5)
                     if not received:
                         raise RuntimeError("TUN did not carry fixture traffic")
+                    for name, expected in [(host, direct_token), ("example.com", token),
+                                           ("fixture.ru.example.com", token), (TARGET, token)]:
+                        conn = http.client.HTTPConnection(TARGET, direct.server_port, timeout=5)
+                        try:
+                            conn.request("GET", "/", headers={"Host": name})
+                            reply = conn.getresponse()
+                            if reply.status != 200 or reply.read(256).decode() != expected:
+                                raise RuntimeError(f"Incorrect {engine_name} TUN route for {name}")
+                        finally:
+                            conn.close()
+                    print(f"PASS: {engine_name} TUN .ru direct, other domains and IP via selected peer")
                     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
                         probe.settimeout(5)
                         probe.connect((TARGET, 18080))
