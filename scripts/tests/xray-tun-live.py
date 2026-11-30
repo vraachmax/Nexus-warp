@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import secrets
+import socket
+import socketserver
 import signal
 import subprocess
 import sys
@@ -86,6 +88,14 @@ def main(core, crash=False):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
+    # Xray redirects both transports to the same loopback port. Require a
+    # fresh challenge response so a local UDP send alone cannot pass.
+    class Echo(socketserver.BaseRequestHandler):
+        def handle(self):
+            data, listener = self.request
+            listener.sendto(data, self.client_address)
+    udp_server = socketserver.UDPServer(server.server_address, Echo)
+    threading.Thread(target=udp_server.serve_forever, daemon=True).start()
     child = None
     graceful = False
     try:
@@ -134,7 +144,14 @@ def main(core, crash=False):
                         time.sleep(0.5)
                     if not received:
                         raise RuntimeError("TUN did not carry fixture traffic")
-                    print("PASS: actual Windows TUN adapter, limited route, HTTP packet transfer")
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                        probe.settimeout(5)
+                        probe.connect((TARGET, 18080))
+                        challenge = secrets.token_bytes(32)
+                        probe.send(challenge)
+                        if probe.recv(256) != challenge:
+                            raise RuntimeError("Unexpected UDP response through TUN")
+                    print("PASS: actual Windows TUN adapter, limited route, HTTP and UDP round trips")
                 finally:
                     if crash:
                         child.kill()
@@ -146,6 +163,8 @@ def main(core, crash=False):
     finally:
         if child is not None:
             stop_child(child)
+        udp_server.shutdown()
+        udp_server.server_close()
         server.shutdown()
         server.server_close()
         deadline = time.monotonic() + 20
