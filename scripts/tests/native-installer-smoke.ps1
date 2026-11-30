@@ -162,7 +162,7 @@ try {
     if (!(Test-Probe)) { throw 'TCP control unavailable before arming' }
     $link = 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=tls#GuardSmoke'
     $imported = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$link;consent=$true}
-    $row = @($imported.body.nodes | Where-Object label -eq 'GuardSmoke')
+    $row = @($imported.body.nodes | Where-Object label -like 'GuardSmoke*192.0.2.1:443')
     if ($row.Count -ne 1) { throw 'Protected test node missing' }
     # Independent emergency cleanup if the worker loses contact with Actions.
     $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 90; & '$guard' clear`"" -PassThru

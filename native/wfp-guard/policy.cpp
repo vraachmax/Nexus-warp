@@ -176,6 +176,18 @@ static DWORD arm(HANDLE engine,wchar_t **args){
  FwpmFreeMemory0(reinterpret_cast<void**>(&appId));
  return e;
 }
+// Revoke both interface permits while preserving the original endpoint block.
+static DWORD revokeTun(HANDLE engine){
+ DWORD e=FwpmTransactionBegin0(engine,0);if(e)return e;
+ int count=0;e=inspect(engine,count);
+ for(unsigned i=3;!e && i<8;i+=4){
+  GUID key=ruleKey(i);
+  e=FwpmFilterDeleteByKey0(engine,&key);
+  if(e==FWP_E_FILTER_NOT_FOUND)e=0;
+ }
+ if(e){FwpmTransactionAbort0(engine);return e;}
+ return FwpmTransactionCommit0(engine);
+}
 static DWORD bindTun(HANDLE engine){
  NET_LUID luid{};
  DWORD e=ConvertInterfaceAliasToLuid(L"NexusVPN",&luid);
@@ -196,6 +208,7 @@ int wmain(int argc,wchar_t **argv){
  DWORD e=FwpmEngineOpen0(nullptr,RPC_C_AUTHN_WINNT,nullptr,nullptr,&engine);
  if(e)return 1;
  if(argc==6 && !wcscmp(argv[1],L"arm"))e=arm(engine,argv+2);
+ else if(argc==2 && !wcscmp(argv[1],L"revoke-tun"))e=revokeTun(engine);
  else if(argc==2 && !wcscmp(argv[1],L"bind"))e=bindTun(engine);
  else if(argc==2 && !wcscmp(argv[1],L"status")){int count=0;e=inspect(engine,count);if(!e)std::printf("%d\n",count);}
  else if(argc==2 && !wcscmp(argv[1],L"clear"))e=clear(engine);

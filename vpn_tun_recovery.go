@@ -52,6 +52,10 @@ func recoverTunFor(root,disconnectOwner string){
  recoveryPending=true
  if e!=nil{recoveryNotice="Журнал аварии повреждён; требуется диагностика. Сеть не изменялась.";return}
  if j.Guard && (disconnectOwner=="" || disconnectOwner!=j.Owner){
+  if disconnectOwner=="" && runTunGuard("revoke-tun")!=nil{
+   recoveryNotice="Не удалось проверить отзыв разрешения TUN. Требуется восстановление владельцем."
+   return
+  }
   recoveryNotice="Защищённая сессия прервана. Для снятия правил WFP требуется отключение владельцем."
   return
  }
