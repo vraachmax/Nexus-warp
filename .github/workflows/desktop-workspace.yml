@@ -128,6 +128,7 @@ jobs:
           if-no-files-found: error
   authenticode-smoke:
     runs-on: windows-latest
+    timeout-minutes: 15
     needs: [package]
     steps:
       - uses: actions/checkout@v4
@@ -144,7 +145,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'NSIS install failed' }
           }
       - name: Verify Authenticode with disposable test certificate
-        shell: powershell
+        timeout-minutes: 10
+        shell: powershell -NoLogo -NoProfile -NonInteractive -Command ". '{0}'"
         run: .\scripts\tests\authenticode-smoke.ps1 -PortableZip .\native-artifact\NEXUS-Native-Windows-x64.zip
   publish-native-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/native-windows-client-v2'
