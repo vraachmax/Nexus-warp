@@ -6,7 +6,7 @@
 #include <windows.h>
 #include <initguid.h>
 #include <fwpmu.h>
-#include <netioapi.h>
+#include <iphlpapi.h>
 #include <cwchar>
 #include <cstdlib>
 #include <cstdio>
