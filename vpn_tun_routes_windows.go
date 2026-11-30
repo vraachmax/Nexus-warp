@@ -25,12 +25,12 @@ func checkNoTunRoutes()error{
 // Preserve resolver order within each address family.
 func physicalDNSDigest()(string,error){
  b,e:=routePowerShell(`$ErrorActionPreference='Stop'
- $rows=@(foreach($a in @(Get-NetAdapter -Physical | Sort-Object InterfaceGuid)){
-   foreach($d in @(Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex | Sort-Object AddressFamily)){
-     [string]$a.InterfaceGuid + '|' + [string]$d.AddressFamily + '|' + ($d.ServerAddresses -join ',')
+ $rows=@(foreach($a in @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Sort-Object Id)){
+   if($a.NetworkInterfaceType -in @('Ethernet','Wireless80211') -and $a.Name -ne 'NexusVPN'){
+     $servers=@($a.GetIPProperties().DnsAddresses | ForEach-Object {$_.IPAddressToString})
+     $a.Id + '|' + ($servers -join ',')
    }
  })
-
  [Console]::Write((ConvertTo-Json -Compress -InputObject $rows))`)
  if e!=nil||len(b)==0{return "",errors.New("Не удалось проверить DNS физических интерфейсов")}
  return fmt.Sprintf("%x",sha256.Sum256(b)),nil
