@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -129,7 +130,8 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { server.Process.Kill(); server.Wait() }()
-	node, err := desktopNode(fmt.Sprintf("trojan://%s@%s:%d?security=tls", nonce, endpoint, port))
+	peerDigest := sha256.Sum256(der)
+	node, err := desktopNode(fmt.Sprintf("trojan://%s@%s:%d?security=tls&pcs=%x", nonce, endpoint, port, peerDigest))
 	if err != nil {
 		t.Fatal(err)
 	}

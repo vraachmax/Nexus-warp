@@ -65,6 +65,7 @@ func xrayOutbound(n map[string]any)(map[string]any,error){
  sni:=nodeString(n,"servername");if sni==""{sni=nodeString(n,"sni")}
  if sni==""{sni=host}
  tls:=map[string]any{"serverName":sni,"allowInsecure":false}
+ if pin:=nodeString(n,"fingerprint");pin!=""{tls["pinnedPeerCertSha256"]=pin}
  if fp:=nodeString(n,"client-fingerprint");fp!=""{tls["fingerprint"]=fp}
  if alpn,ok:=n["alpn"].([]string);ok{tls["alpn"]=alpn}
  if r,ok:=n["reality-opts"].(map[string]string);ok{

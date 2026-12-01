@@ -55,7 +55,8 @@ func desktopNode(line string) (map[string]any, error) {
 	if e != nil || u.User == nil || u.User.Username() == "" || u.Hostname() == "" || (u.Scheme != "vless" && u.Scheme != "trojan") {
 		return nil, unavailable
 	}
-	q := u.Query()
+	q, e := url.ParseQuery(u.RawQuery)
+	if e != nil {return nil, unavailable}
 	port, e := strconv.Atoi(u.Port())
 	if e != nil || port < 1 || port > 65535 {
 		return nil, unavailable
@@ -74,7 +75,7 @@ func desktopNode(line string) (map[string]any, error) {
 		for k, values := range q {
 			if len(values)!=1 { return nil, unavailable }
 			switch k {
-			case "type","security","sni","fp","pbk","sid","flow","alpn","host","path","mode","encryption","udp":
+			case "type","security","sni","fp","pcs","pbk","sid","flow","alpn","host","path","mode","encryption","udp":
 			default: return nil, errors.New("Неподдерживаемый параметр транспорта XHTTP/HTTPUpgrade")
 			}
 		}
@@ -105,7 +106,13 @@ func desktopNode(line string) (map[string]any, error) {
 			n["flow"] = flow
 		}
 	}
-	if fp := q.Get("fp"); fp != "" {
+	if pins, present := q["pcs"]; present {
+        if len(pins)!=1 || security=="reality" {return nil,unavailable}
+        raw,err:=hex.DecodeString(strings.ReplaceAll(pins[0],":",""))
+        if err!=nil || len(raw)!=sha256.Size {return nil, errors.New("Требуется один отпечаток SHA-256 сертификата VPN-узла")}
+        n["fingerprint"]=hex.EncodeToString(raw)
+    }
+    if fp := q.Get("fp"); fp != "" {
 		n["client-fingerprint"] = fp
 	}
 	if security == "reality" {
