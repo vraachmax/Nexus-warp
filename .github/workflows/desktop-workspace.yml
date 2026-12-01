@@ -152,7 +152,7 @@ jobs:
           $exe = Join-Path $bin 'protected.test.exe'
           $core = (Get-FileHash "$bin/xray.exe").Hash.ToLowerInvariant()
           $dll = (Get-FileHash "$bin/wintun.dll").Hash.ToLowerInvariant()
-          go test -c -ldflags "-X main.xrayCoreHash=$core -X main.xrayWintunHash=$dll" -o $exe .
+          go test -c -ldflags "-X nexus-connect.xrayCoreHash=$core -X nexus-connect.xrayWintunHash=$dll" -o $exe .
           if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test build failed' }
           $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 120; & '$guard' clear`"" -PassThru
           try {
