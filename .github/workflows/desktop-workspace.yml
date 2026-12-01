@@ -143,6 +143,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Crash fixture failed" }
           python scripts/tests/xray-tun-live.py "$env:RUNNER_TEMP/nexus-xray-fixture/native/mihomo.exe" --crash
           if ($LASTEXITCODE -ne 0) { throw "Mihomo packet or cleanup check failed" }
+      - name: Verify protected system TUN through a local Trojan TLS peer
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'nexus-xray-fixture/native'
+          $guard = Join-Path $bin 'NexusWfpGuard.exe'
+          if ((& $guard status) -ne '0') { throw 'Unexpected pre-existing guard' }
+          $exe = Join-Path $bin 'protected.test.exe'
+          $core = (Get-FileHash "$bin/xray.exe").Hash.ToLowerInvariant()
+          $dll = (Get-FileHash "$bin/wintun.dll").Hash.ToLowerInvariant()
+          go test -c -ldflags "-X main.xrayCoreHash=$core -X main.xrayWintunHash=$dll" -o $exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test build failed' }
+          $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 120; & '$guard' clear`"" -PassThru
+          try {
+            $env:NEXUS_GUARD_LIVE = '1'
+            & $exe -test.v -test.run '^TestProtectedXrayRoundTrip$' -test.timeout 105s
+            if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test failed' }
+          } finally {
+            & $guard clear
+            if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

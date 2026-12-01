@@ -1,0 +1,207 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// Opt-in only on a disposable Windows VM. Use the same probe implementation and
+// connection lifecycle as the service, with a controlled HTTPS origin.
+func TestProtectedXrayRoundTrip(t *testing.T) {
+	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
+		t.Skip("requires disposable Windows runner")
+	}
+	core, err := verifiedXrayCore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ifaceConn, err := net.Dial("udp4", "192.0.2.1:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := ifaceConn.LocalAddr().(*net.UDPAddr).IP
+	ifaceConn.Close()
+	target := net.ParseIP("198.18.253.17")
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := x509.Certificate{SerialNumber: serial, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{target, endpoint}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, KeyUsage: x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, &cert, &cert, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pk, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certFile, keyFile := filepath.Join(dir, "peer.pem"), filepath.Join(dir, "peer-key.pem")
+	for path, block := range map[string]*pem.Block{certFile: {Type: "CERTIFICATE", Bytes: der}, keyFile: {Type: "EC PRIVATE KEY", Bytes: pk}} {
+		if err = os.WriteFile(path, pem.EncodeToMemory(block), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = exec.Command("certutil", "-user", "-addstore", "Root", certFile).Run(); err != nil {
+		t.Fatal(err)
+	}
+	digest := sha1.Sum(der)
+	t.Cleanup(func() {
+		if err := exec.Command("certutil", "-user", "-delstore", "Root", hex.EncodeToString(digest[:])).Run(); err != nil {
+			t.Error(err)
+		}
+	})
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	challenge := make([]byte, 24)
+	if _, err = rand.Read(challenge); err != nil {
+		t.Fatal(err)
+	}
+	nonce := hex.EncodeToString(challenge)
+	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			w.WriteHeader(204)
+			return
+		}
+		w.Header().Set("X-Nexus-Test", nonce)
+		w.WriteHeader(200)
+	}))
+	origin.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
+	origin.StartTLS()
+	defer origin.Close()
+	echo, err := net.ListenPacket("udp4", origin.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer echo.Close()
+	go func() {
+		var b [64]byte
+		for {
+			n, addr, e := echo.ReadFrom(b[:])
+			if e != nil {
+				return
+			}
+			echo.WriteTo(b[:n], addr)
+		}
+	}()
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: endpoint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	listener.Close()
+	peer := map[string]any{"inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]string{"redirect": origin.Listener.Addr().String()}}}}
+	raw, err := json.Marshal(peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "peer.json")
+	if err = os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := exec.Command(core, "run", "-config", path)
+	if err = server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { server.Process.Kill(); server.Wait() }()
+	node, err := desktopNode(fmt.Sprintf("trojan://%s@%s:%d?security=tls", nonce, endpoint, port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recoveryRoot = t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
+	defer cancel()
+	probe := func(ctx context.Context, s *tunSession) (int, error) {
+		return xrayProbeURL(ctx, s, "https://"+target.String()+"/health")
+	}
+	tunMu.Lock()
+	err = startTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, "xray", probe)
+	s := currentTun
+	tunMu.Unlock()
+	defer func() {
+		tunMu.Lock()
+		defer tunMu.Unlock()
+		if currentTun != nil {
+			_ = stopTunLocked(currentTun, "owner")
+		}
+		recoverTunFor(recoveryRoot, "owner")
+		if recoveryPending {
+			t.Error(recoveryNotice)
+		}
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 5 * time.Second}
+	response, err := client.Get("https://" + target.String() + "/data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != 200 || response.Header.Get("X-Nexus-Test") != nonce {
+		t.Fatal("HTTPS origin mismatch")
+	}
+	udp, err := net.DialTimeout("udp4", target.String()+":18443", 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	udp.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err = udp.Write(challenge); err != nil {
+		t.Fatal(err)
+	}
+	var result [64]byte
+	n, err := udp.Read(result[:])
+	if err != nil || hex.EncodeToString(result[:n]) != nonce {
+		t.Fatalf("UDP round trip failed: %v", err)
+	}
+	if err = s.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("core did not exit")
+	}
+	deadline := time.Now().Add(12 * time.Second)
+	guard := filepath.Join(filepath.Dir(core), "NexusWfpGuard.exe")
+	for {
+		out, e := exec.Command(guard, "status").Output()
+		if e != nil {
+			t.Fatal(e)
+		}
+		if strings.TrimSpace(string(out)) == "5" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("interface permits survived engine exit")
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	t.Log("protected Xray: HTTPS readiness through Trojan/TLS, system TCP and UDP payloads through TUN, interface permits revoked after forced exit")
+}

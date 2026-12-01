@@ -128,7 +128,7 @@ func stopTunLocked(s *tunSession,disconnectOwner string)error{
  if !graceful{tunNotice="Движок принудительно остановлен. Проверьте маршруты и DNS Windows."}
  return nil
 }
-func startTunLocked(ctx context.Context,root,owner,id,label string,node map[string]any,validateOnly,guarded bool,engine string)error{
+func startTunLocked(ctx context.Context,root,owner,id,label string,node map[string]any,validateOnly,guarded bool,engine string,probe func(context.Context,*tunSession)(int,error))error{
  if runtime.GOOS!="windows"{return errors.New("TUN требует Windows")}
  if currentTun!=nil||tunAdapterUp()||recoveryPending{return errors.New("Сначала отключите текущий TUN или завершите восстановление")}
  var core string;var e error
@@ -178,23 +178,25 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
   if currentTun==s{currentTun=nil;recoverTun(recoveryRoot);tunNotice="Движок остановился. "+recoveryNotice+" Kill Switch не подтверждён; обычная сеть может быть доступна."}
  }()
  bound:=false
+ readinessError:=errors.New("Не удалось подтвердить адаптер NEXUS")
  for i:=0;i<80;i++{
-  select{case <-s.done:currentTun=nil;recoverTun(recoveryRoot);return errors.New("Движок завершился при запуске TUN");case <-ctx.Done():_ = stopTunLocked(s,"");return errors.New("Истекло время запуска TUN");default:}
+  select{case <-s.done:currentTun=nil;recoverTun(recoveryRoot);return errors.New("Движок завершился при запуске TUN");case <-ctx.Done():_ = stopTunLocked(s,"");return readinessError;default:}
   if tunAdapterUp(){
    if guarded&&!bound{
     routes,err:=sampleTunRoutes()
-    if err!=nil||!routes.IPv4||!routes.IPv6{time.Sleep(150*time.Millisecond);continue}
+    if err!=nil||!routes.IPv4||!routes.IPv6{readinessError=errors.New("Маршруты IPv4 и IPv6 через NEXUS не подтверждены");time.Sleep(150*time.Millisecond);continue}
     if err=runTunGuard("bind");err!=nil{_ = stopTunLocked(s,"");return err}
     bound=true
    }
    probeCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
-   delay,err:=tunProbe(probeCtx,s);cancel()
+   delay,err:=probe(probeCtx,s);cancel()
+   if err!=nil{readinessError=err}else{readinessError=errors.New("Маршруты IPv4 и IPv6 через NEXUS не подтверждены")}
    if err==nil{routes,e:=sampleTunRoutes();if e==nil&&routes.IPv4&&routes.IPv6{s.routes=routes;s.delay=delay;s.started=time.Now();s.routeChecked=s.started;s.routeHealthy=true;recoveryPending=false;go monitorTunRoutes(s);tunNotice="Адаптер активен; HTTPS через узел и выбор контрольных маршрутов IPv4/IPv6 подтверждены. Утечки и Kill Switch ещё не проверены.";return nil}}
   }
   time.Sleep(150*time.Millisecond)
  }
  _ = stopTunLocked(s,"")
- return errors.New("Не удалось подтвердить адаптер и HTTPS через выбранный сервер")
+ return readinessError
 }
 func tunStateLocked(owner string)map[string]any{
  state:=map[string]any{"active":false,"adapter":tunAdapterUp(),"verifiedRouting":false,"killSwitch":false,"recoveryPending":recoveryPending,"notice":tunNotice}
@@ -261,7 +263,7 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  // exactly the same selector and generated config as the connect action.
  if body.Action=="validate"{engine="mihomo"}
  checkOnly:=body.Action=="validate"||body.Action=="validate-auto"
- e=startTunLocked(ctx,root,owner,body.NodeID,label,node,checkOnly,body.Action=="connect-protected",engine)
+ e=startTunLocked(ctx,root,owner,body.NodeID,label,node,checkOnly,body.Action=="connect-protected",engine,tunProbe)
  if e!=nil{fail(w,400,e);return}
  if checkOnly{send(w,200,map[string]any{"valid":true,"active":false,"engine":engine});return}
  send(w,200,tunStateLocked(owner))
