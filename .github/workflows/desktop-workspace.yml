@@ -157,7 +157,7 @@ jobs:
           $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 120; & '$guard' clear`"" -PassThru
           try {
             $env:NEXUS_GUARD_LIVE = '1'
-            & $exe -test.v -test.run '^TestProtectedXrayRoundTrip$' -test.timeout 105s
+            & $exe '-test.v' '-test.run=^TestProtectedXrayRoundTrip$' '-test.timeout=105s'
             if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test failed' }
           } finally {
             & $guard clear
