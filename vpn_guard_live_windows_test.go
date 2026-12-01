@@ -65,12 +65,12 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err = exec.Command("certutil", "-user", "-addstore", "Root", certFile).Run(); err != nil {
+	if err = exec.Command("certutil", "-addstore", "Root", certFile).Run(); err != nil {
 		t.Fatal(err)
 	}
 	digest := sha1.Sum(der)
 	t.Cleanup(func() {
-		if err := exec.Command("certutil", "-user", "-delstore", "Root", hex.EncodeToString(digest[:])).Run(); err != nil {
+		if err := exec.Command("certutil", "-delstore", "Root", hex.EncodeToString(digest[:])).Run(); err != nil {
 			t.Error(err)
 		}
 	})
