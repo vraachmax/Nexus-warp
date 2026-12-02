@@ -1,7 +1,7 @@
 name: Desktop workspace
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/native-windows-client-v2]
   push:
     branches: [main, feature/native-windows-client-v2]
   workflow_dispatch:
@@ -170,7 +170,7 @@ jobs:
             pktmon start --capture --comp nics --pkt-size 256 --file-name $etl
             if ($LASTEXITCODE) { throw 'Packet monitor start failed' }
             try {
-              & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=270s'
+              & $exe '-test.v' '-test.run=^(TestProtectedRoundTrip|TestGuardedReconnect)$' '-test.timeout=270s'
               $testExit = $LASTEXITCODE
             } finally {
               pktmon stop

@@ -6,3 +6,5 @@ func sampleTunRoutes()(routeSamples,error){return routeSamples{},errors.New("Win
 func checkNoTunRoutes()error{return errors.New("Windows required")}
 
 func physicalDNSDigest()(string,error){return "",errors.New("Windows required")}
+
+func guardedUplink(string)(string,error){return "",errors.New("Windows required")}

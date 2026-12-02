@@ -35,3 +35,17 @@ func physicalDNSDigest()(string,error){
  if e!=nil||len(b)==0{return "",errors.New("Не удалось проверить DNS физических интерфейсов")}
  return fmt.Sprintf("%x",sha256.Sum256(b)),nil
 }
+
+// Query only metadata for the exact numeric endpoint. No DNS or server traffic.
+func guardedUplink(endpoint string) (string, error) {
+ raw,err:=routePowerShell(fmt.Sprintf(`$ErrorActionPreference='Stop'
+ $selection=@(Find-NetRoute -RemoteIPAddress '%s')
+ $ip=@($selection | Where-Object {$_.CimClass.CimClassName -eq 'MSFT_NetIPAddress'})
+ $route=@($selection | Where-Object {$_.CimClass.CimClassName -eq 'MSFT_NetRoute'})
+ if ($ip.Count -ne 1 -or $route.Count -ne 1 -or $ip[0].InterfaceAlias -eq 'NexusVPN') {throw 'Expected one uplink'}
+ $nic=Get-NetIPInterface -InterfaceIndex $ip[0].InterfaceIndex -AddressFamily $ip[0].AddressFamily
+ if ($nic.ConnectionState -ne 'Connected') {throw 'Uplink disconnected'}
+ [Console]::Write(('{0}|{1}|{2}|{3}' -f $ip[0].InterfaceIndex,$ip[0].IPAddress,$route[0].NextHop,$route[0].DestinationPrefix))`,endpoint))
+ if err!=nil || len(raw)==0 {return "",errors.New("Не удалось определить исходящий маршрут к узлу")}
+ return string(raw),nil
+}

@@ -25,3 +25,9 @@ Every ten seconds the controller checks the adapter and the selected Windows rou
 The Windows integration test covers ordinary core termination and an IPv4 route conflict injected on a disposable runner. It checks TCP and UDP DNS sockets bound to the physical IPv4 interface. A lack of DNS replies on these sockets measures application-visible connectivity. Establishing that no DNS queries leave a physical adapter also requires an independent packet capture.
 
 If the controller cannot read an owner journal, it checks the persistent NEXUS WFP objects before accepting a new connection. Surviving filters trigger revocation of interface permits and block new connections. A regular disconnect cannot release an ownerless policy. For a missing journal, administrative cleanup followed by a disconnect retries the check. A damaged journal still requires investigation.
+
+### One retry after an Xray core crash
+
+An established protected Xray tunnel can restart once while the original service stays alive. The service waits two seconds and uses its in-memory copy of the previously verified node. It requires the same endpoint route and physical DNS inventory, a clean TUN route table and the persistent base WFP policy. Interface permits remain revoked while the replacement checks HTTPS through the selected node and verifies both routes. A failed retry keeps the recovery journal and base filters for the owner. The replacement session receives no further retries.
+
+An authorized disconnect cancels a pending retry. If the bounded attempt is already running, disconnect waits for it under the existing controller lock and then stops any replacement and performs normal owner recovery. Route-monitor shutdown takes the recovery path directly. Service shutdown cancels scheduled retries. Service startup still uses the journal for recovery.

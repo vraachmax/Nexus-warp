@@ -59,7 +59,7 @@ func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
    case svc.Stop,svc.Shutdown:
     changes<-svc.Status{State:svc.StopPending}
     logger.Print("controller stopping")
-    tunMu.Lock();if currentTun!=nil{_ = stopTunLocked(currentTun,"")};tunMu.Unlock()
+    tunMu.Lock();cancelTunReconnectLocked("");if currentTun!=nil{_ = stopTunLocked(currentTun,"")};tunMu.Unlock()
     // Process exit closes the pipe and its job handles, terminating owned gateway processes.
     return false,0
    }

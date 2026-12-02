@@ -34,11 +34,19 @@ func TestProtectedRoundTrip(t *testing.T) {
 		t.Skip("requires disposable Windows runner")
 	}
 	for _, engine := range []string{"xray", "mihomo"} {
-		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine, false) })
+		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine, false, "") })
 	}
-	t.Run("route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, "xray", true) })
+	t.Run("route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, "xray", true, "") })
 }
-func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
+func TestGuardedReconnect(t *testing.T) {
+	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
+		t.Skip("requires disposable Windows runner")
+	}
+	for _, scenario := range []string{"success", "unavailable", "disconnect"} {
+		t.Run(scenario, func(t *testing.T) { checkProtectedRoundTrip(t, "xray", false, scenario) })
+	}
+}
+func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryScenario string) {
 	core, err := verifiedXrayCore()
 	if err != nil {
 		t.Fatal(err)
@@ -93,8 +101,15 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		t.Fatal(err)
 	}
 	nonce := hex.EncodeToString(challenge)
+	var denyHealth atomic.Bool
+	var rejectedHealth atomic.Int32
 	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
+			if denyHealth.Load() {
+				rejectedHealth.Add(1)
+				w.WriteHeader(503)
+				return
+			}
 			w.WriteHeader(204)
 			return
 		}
@@ -215,25 +230,39 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dnsServer := guardResolver(t, endpoint)
+	var physicalDNS guardDNSFlows
 	scenario := engine
 	if routeLoss {
 		scenario = "route-loss"
 	}
-	physicalDNS := openGuardDNS(t, dnsServer, endpoint, scenario+"-before")
+	var dnsServer string
+	if retryScenario == "" {
+		dnsServer = guardResolver(t, endpoint)
+		physicalDNS = openGuardDNS(t, dnsServer, endpoint, scenario+"-before")
+	}
 	recoveryRoot = t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
+	var retryProbe atomic.Bool
+	var unexpectedPolicy atomic.Bool
 	probe := func(ctx context.Context, s *tunSession) (int, error) {
+		if retryScenario != "" && s.reconnect == nil {
+			retryProbe.Store(true)
+			count, err := registeredGuardFilters()
+			if err != nil || count != 5 {
+				unexpectedPolicy.Store(true)
+			}
+		}
 		return probeTunURL(ctx, s, "https://"+target.String()+"/health")
 	}
 	tunMu.Lock()
-	err = startTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, engine, probe)
+	err = launchTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, engine, probe, nil, retryScenario != "")
 	s := currentTun
 	tunMu.Unlock()
 	defer func() {
 		tunMu.Lock()
 		defer tunMu.Unlock()
+		cancelTunReconnectLocked("owner")
 		if currentTun != nil {
 			_ = stopTunLocked(currentTun, "owner")
 		}
@@ -244,6 +273,22 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	}()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if retryScenario != "" {
+		if retryScenario == "unavailable" {
+			denyHealth.Store(true)
+		}
+		checkGuardedReconnect(t, s, retryScenario, filepath.Join(filepath.Dir(core), "NexusWfpGuard.exe"))
+		if unexpectedPolicy.Load() {
+			t.Fatal("base policy was not the sole WFP policy during the replacement HTTPS probe")
+		}
+		if retryProbe.Load() != (retryScenario != "disconnect") {
+			t.Fatal("unexpected replacement probe state")
+		}
+		if retryScenario == "unavailable" && rejectedHealth.Load() == 0 {
+			t.Fatal("replacement never reached the controlled health origin")
+		}
+		return
 	}
 	physicalDNS.requireBlocked(t, scenario+"-active")
 	checkNewPhysicalDNSBlocked(t, scenario+"-active", dnsServer, endpoint)
