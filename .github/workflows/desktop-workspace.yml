@@ -156,9 +156,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test build failed' }
           $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 120; & '$guard' clear`"" -PassThru
           try {
+            # Limit diagnostic output to WFP drops for the reserved test destination.
+            auditpol /set /subcategory:"Filtering Platform Connection" /failure:enable
+            auditpol /set /subcategory:"Filtering Platform Packet Drop" /failure:enable
+            $started = Get-Date
             $env:NEXUS_GUARD_LIVE = '1'
             & $exe '-test.v' '-test.run=^TestProtectedXrayRoundTrip$' '-test.timeout=105s'
-            if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test failed' }
+            if ($LASTEXITCODE -ne 0) {
+              Get-WinEvent -FilterHashtable @{LogName='Security'; Id=5152,5157; StartTime=$started} -ErrorAction SilentlyContinue | ForEach-Object {
+                $values=@{}
+                ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $values[$_.Name]=$_.'#text' }
+                if (($values.SourceAddress -eq '198.18.253.17' -or $values.DestAddress -eq '198.18.253.17') -and $values.Protocol -eq '17') {
+                  Write-Host "UDP fixture WFP drop: event=$($_.Id) src=$($values.SourceAddress):$($values.SourcePort) dst=$($values.DestAddress):$($values.DestPort) layer=$($values.LayerName) filter=$($values.FilterRTID)"
+                }
+              }
+              throw 'Protected lifecycle test failed'
+            }
           } finally {
             & $guard clear
             if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }

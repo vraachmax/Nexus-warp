@@ -110,6 +110,9 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 			if e != nil {
 				return
 			}
+			if hex.EncodeToString(b[:n]) != nonce {
+				continue
+			}
 			received.Add(1)
 			if _, err := echo.WriteTo(b[:n], addr); err == nil {
 				echoes.Add(1)
@@ -148,10 +151,10 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		scanner := bufio.NewScanner(events)
 		for scanner.Scan() {
 			line := scanner.Text()
-			if strings.Contains(line, "failed") || strings.Contains(line, "blocked target") || strings.Contains(line, "connection ends") {
+			if strings.Contains(line, "blocked target") {
 				t.Log(strings.ReplaceAll(line, nonce, "[test credential]"))
 			}
-			if strings.Contains(line, "tunnelling request to udp:") {
+			if strings.Contains(line, "tunnelling request to udp:198.18.253.17:18443") {
 				select {
 				case peerUDP <- struct{}{}:
 				default:
