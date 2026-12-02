@@ -10,13 +10,14 @@ import (
 	"io"
 	"math/bits"
 	"net"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
 
-const windowsIPUnicastIF = 31
+const windowsUnicastIF = 31
 
 var errUnexpectedDNS = errors.New("unexpected DNS response")
 
@@ -50,12 +51,15 @@ func exchangeGuardDNS(c net.Conn, tcp bool, marker string) error {
 	var answer []byte
 	if tcp {
 		var size [2]byte
-		if _, e := io.ReadFull(c, size[:]); e != nil {
+		if n, e := io.ReadFull(c, size[:]); e != nil {
+			if n > 0 {
+				return errUnexpectedDNS
+			}
 			return e
 		}
 		answer = make([]byte, binary.BigEndian.Uint16(size[:]))
 		if _, e := io.ReadFull(c, answer); e != nil {
-			return e
+			return fmt.Errorf("%w: %v", errUnexpectedDNS, e)
 		}
 	} else {
 		var buf [4096]byte
@@ -73,9 +77,46 @@ func exchangeGuardDNS(c net.Conn, tcp bool, marker string) error {
 
 type guardDNSFlows struct{ tcp, udp net.Conn }
 
-// Winsock expects the IPv4 IP_UNICAST_IF index in network byte order.
-// A source address alone can still follow a different best route on Windows.
-func physicalDNSDialer(t *testing.T, src net.IP, tcp bool) net.Dialer {
+type guardDNSUplink struct {
+	source net.IP
+	server net.IP
+	index  int
+	family string
+}
+
+func (u guardDNSUplink) dial(t *testing.T, transport string) (net.Conn, error) {
+	t.Helper()
+	// Winsock takes a network-order index for IPv4 and a host-order
+	// index for IPv6. Go's Interface.Index on Windows is the IPv4
+	// index when both are present, so the IPv6 caller supplies its own.
+	level := syscall.IPPROTO_IPV6
+	index := u.index
+	if u.family == "4" {
+		level = syscall.IPPROTO_IP
+		index = int(bits.ReverseBytes32(uint32(index)))
+	}
+	d := net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.UDPAddr{IP: u.source}}
+	if transport == "tcp" {
+		d.LocalAddr = &net.TCPAddr{IP: u.source}
+	}
+	d.Control = func(_, _ string, conn syscall.RawConn) error {
+		var setErr error
+		err := conn.Control(func(fd uintptr) {
+			setErr = syscall.SetsockoptInt(syscall.Handle(fd), level, windowsUnicastIF, index)
+		})
+		if err != nil {
+			t.Errorf("socket control failed: %v", err)
+			return err
+		}
+		if setErr != nil {
+			t.Errorf("cannot pin %s%s DNS socket to uplink: %v", transport, u.family, setErr)
+		}
+		return setErr
+	}
+	return d.Dial(transport+u.family, net.JoinHostPort(u.server.String(), "53"))
+}
+
+func guardIPv4Uplink(t *testing.T, src net.IP) guardDNSUplink {
 	t.Helper()
 	adapters, err := net.Interfaces()
 	if err != nil {
@@ -88,47 +129,62 @@ func physicalDNSDialer(t *testing.T, src net.IP, tcp bool) net.Dialer {
 		}
 		for _, address := range addresses {
 			ip, _, err := net.ParseCIDR(address.String())
-			if err != nil || !ip.Equal(src) {
-				continue
+			if err == nil && ip.Equal(src) {
+				return guardDNSUplink{source: src, server: guardResolver(t, src), index: nic.Index, family: "4"}
 			}
-			index := int(bits.ReverseBytes32(uint32(nic.Index)))
-			d := net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.UDPAddr{IP: src}}
-			if tcp {
-				d.LocalAddr = &net.TCPAddr{IP: src}
-			}
-			d.Control = func(_, _ string, conn syscall.RawConn) error {
-				var setErr error
-				err := conn.Control(func(fd uintptr) {
-					setErr = syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IP, windowsIPUnicastIF, index)
-				})
-				if err != nil {
-					return err
-				}
-				if setErr != nil {
-					t.Errorf("cannot pin DNS socket to physical interface: %v", setErr)
-				}
-				return setErr
-			}
-			return d
 		}
 	}
-	t.Fatal("physical test interface unavailable")
-	return net.Dialer{}
+	t.Fatal("physical IPv4 test interface unavailable")
+	return guardDNSUplink{}
 }
 
-func openGuardDNS(t *testing.T, server string, src net.IP, marker string) guardDNSFlows {
+func guardIPv6Uplink(t *testing.T, server string) guardDNSUplink {
+	t.Helper()
+	peer := net.ParseIP(server)
+	if peer == nil || peer.To4() != nil || peer[0] != 0xfd {
+		t.Fatal("NEXUS_GUARD_DNS6_PEER must be the ULA (fd00::/8) of a separate controlled test peer")
+	}
+	script := fmt.Sprintf(`$ErrorActionPreference='Stop'
+    $source=@(Find-NetRoute -RemoteIPAddress '%s' | Where-Object {$_.CimClass.CimClassName -eq 'MSFT_NetIPAddress'})
+    if ($source.Count -ne 1 -or $source[0].InterfaceAlias -eq 'NexusVPN') {throw 'Expected one IPv6 uplink'}
+    [Console]::Write(('{0} {1}' -f $source[0].IPAddress,$source[0].InterfaceIndex))`, peer)
+	raw, err := routePowerShell(script)
+	fields := strings.Fields(string(raw))
+	if err != nil || len(fields) != 2 {
+		t.Fatalf("cannot find IPv6 route to controlled DNS peer: %v", err)
+	}
+	src := net.ParseIP(fields[0])
+	index, err := strconv.Atoi(fields[1])
+	if src == nil || src.To4() != nil || !src.IsGlobalUnicast() || src.Equal(peer) || err != nil || index <= 0 {
+		t.Fatal("expected a non-local peer reachable through a routed IPv6 uplink")
+	}
+	// Reject a peer address assigned to any local adapter, even if source
+	// selection returned a different address from that same adapter.
+	addresses, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, address := range addresses {
+		ip, _, _ := net.ParseCIDR(address.String())
+		if peer.Equal(ip) {
+			t.Fatal("controlled IPv6 peer must be on another host")
+		}
+	}
+	return guardDNSUplink{source: src, server: peer, index: index, family: "6"}
+}
+
+func (u guardDNSUplink) open(t *testing.T, marker string) guardDNSFlows {
 	t.Helper()
 	var flows guardDNSFlows
-	for _, network := range []string{"udp4", "tcp4"} {
-		tcp := network == "tcp4"
-		dial := physicalDNSDialer(t, src, tcp)
-		conn, e := dial.Dial(network, net.JoinHostPort(server, "53"))
-		if e != nil {
-			t.Fatalf("physical %s DNS baseline unavailable: %v", network, e)
+	for _, transport := range []string{"udp", "tcp"} {
+		tcp := transport == "tcp"
+		conn, err := u.dial(t, transport)
+		if err != nil {
+			t.Fatalf("physical %s%s DNS baseline unavailable: %v", transport, u.family, err)
 		}
 		t.Cleanup(func() { conn.Close() })
-		if e = exchangeGuardDNS(conn, tcp, marker); e != nil {
-			t.Fatalf("physical %s DNS control failed: %v", network, e)
+		if err = exchangeGuardDNS(conn, tcp, marker); err != nil {
+			t.Fatalf("physical %s%s DNS control failed: %v", transport, u.family, err)
 		}
 		if tcp {
 			flows.tcp = conn
@@ -138,15 +194,25 @@ func openGuardDNS(t *testing.T, server string, src net.IP, marker string) guardD
 	}
 	return flows
 }
-func (flows guardDNSFlows) requireBlocked(t *testing.T, phase string) {
+
+func (u guardDNSUplink) requireBlocked(t *testing.T, flows guardDNSFlows, phase string) {
 	t.Helper()
 	for _, flow := range []struct {
-		c   net.Conn
-		tcp bool
-	}{{flows.udp, false}, {flows.tcp, true}} {
-		requireDNSDenial(t, phase, flow.c.LocalAddr().Network(), exchangeGuardDNS(flow.c, flow.tcp, phase))
+		transport string
+		conn      net.Conn
+	}{{"udp", flows.udp}, {"tcp", flows.tcp}} {
+		network := flow.transport + u.family
+		tcp := flow.transport == "tcp"
+		requireDNSDenial(t, phase+" established", network, exchangeGuardDNS(flow.conn, tcp, phase))
+		conn, err := u.dial(t, flow.transport)
+		if err == nil {
+			err = exchangeGuardDNS(conn, tcp, phase)
+			conn.Close()
+		}
+		requireDNSDenial(t, phase+" new", network, err)
 	}
 }
+
 func requireDNSDenial(t *testing.T, phase, network string, err error) {
 	t.Helper()
 	if err == nil || errors.Is(err, errUnexpectedDNS) {
@@ -157,21 +223,8 @@ func requireDNSDenial(t *testing.T, phase, network string, err error) {
 		t.Fatalf("%s: indeterminate DNS result: %v", phase, err)
 	}
 }
-func checkNewPhysicalDNSBlocked(t *testing.T, phase, server string, src net.IP) {
-	t.Helper()
-	for _, network := range []string{"udp4", "tcp4"} {
-		tcp := network == "tcp4"
-		d := physicalDNSDialer(t, src, tcp)
-		c, err := d.Dial(network, net.JoinHostPort(server, "53"))
-		if err == nil {
-			err = exchangeGuardDNS(c, tcp, phase)
-			c.Close()
-		}
-		requireDNSDenial(t, phase, network, err)
-	}
-}
 
-func guardResolver(t *testing.T, src net.IP) string {
+func guardResolver(t *testing.T, src net.IP) net.IP {
 	t.Helper()
 	script := fmt.Sprintf("$ErrorActionPreference='Stop'; $nic=Get-NetIPAddress -AddressFamily IPv4 -IPAddress '%s'; $dns=(Get-DnsClientServerAddress -AddressFamily IPv4 -InterfaceIndex $nic.InterfaceIndex).ServerAddresses; [Console]::Write(@($dns)[0])", src.String())
 	raw, e := routePowerShell(script)
@@ -179,5 +232,5 @@ func guardResolver(t *testing.T, src net.IP) string {
 	if e != nil || ip == nil || ip.To4() == nil || ip.IsLoopback() {
 		t.Fatal("no upstream IPv4 DNS resolver on the test uplink")
 	}
-	return ip.String()
+	return ip
 }
