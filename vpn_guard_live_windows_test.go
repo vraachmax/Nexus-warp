@@ -102,7 +102,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer echo.Close()
-	var echoes atomic.Int32
+	var received, echoes atomic.Int32
 	go func() {
 		var b [64]byte
 		for {
@@ -110,6 +110,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 			if e != nil {
 				return
 			}
+			received.Add(1)
 			if _, err := echo.WriteTo(b[:n], addr); err == nil {
 				echoes.Add(1)
 			}
@@ -128,7 +129,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		"redirect":   originAddr.String(),
 		"finalRules": []any{map[string]any{"action": "allow", "ip": []string{originAddr.IP.String() + "/32"}, "port": originAddr.Port}},
 	}
-	peer := map[string]any{"log": map[string]string{"loglevel": "info"}, "inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": forward}}}
+	peer := map[string]any{"log": map[string]string{"loglevel": "info"}, "inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "sendThrough": originAddr.IP.String(), "settings": forward}}}
 	raw, err := json.Marshal(peer)
 	if err != nil {
 		t.Fatal(err)
@@ -146,7 +147,11 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 	go func() {
 		scanner := bufio.NewScanner(events)
 		for scanner.Scan() {
-			if strings.Contains(scanner.Text(), "tunnelling request to udp:") {
+			line := scanner.Text()
+			if strings.Contains(line, "failed") || strings.Contains(line, "blocked target") || strings.Contains(line, "connection ends") {
+				t.Log(strings.ReplaceAll(line, nonce, "[test credential]"))
+			}
+			if strings.Contains(line, "tunnelling request to udp:") {
 				select {
 				case peerUDP <- struct{}{}:
 				default:
@@ -215,7 +220,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 			break
 		}
 		if attempt == 2 {
-			t.Fatalf("UDP round trip failed: peer observed UDP=%v, origin replies=%d: %v", len(peerUDP) > 0, echoes.Load(), readErr)
+			t.Fatalf("UDP round trip failed: peer observed UDP=%v, origin receipts=%d, replies=%d: %v", len(peerUDP) > 0, received.Load(), echoes.Load(), readErr)
 		}
 	}
 	if err = s.cmd.Process.Kill(); err != nil {
