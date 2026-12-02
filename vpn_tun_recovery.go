@@ -48,9 +48,21 @@ func recoverTun(root string){recoverTunFor(root,"")}
 func recoverTunFor(root,disconnectOwner string){
  recoveryRoot=root
  j,e:=readTunJournal(root)
- if os.IsNotExist(e){recoveryPending=false;recoveryNotice="";return}
+ if e!=nil {
+  missing:=os.IsNotExist(e)
+  count,inspectErr:=registeredGuardFilters()
+  recoveryPending=true
+  if inspectErr!=nil {recoveryNotice="Не удалось проверить фильтры WFP NEXUS. Повторите восстановление.";return}
+  if count>0 {
+   if runTunGuard("revoke-tun")!=nil {recoveryNotice="Не удалось отозвать разрешение интерфейса WFP NEXUS. Требуется восстановление администратором.";return}
+   recoveryNotice="Обнаружены фильтры WFP NEXUS без доступного журнала владельца. Требуется аварийное восстановление администратором."
+   return
+  }
+  if missing {recoveryPending=false;recoveryNotice="";return}
+  recoveryNotice="Журнал аварии повреждён; требуется диагностика."
+  return
+ }
  recoveryPending=true
- if e!=nil{recoveryNotice="Журнал аварии повреждён; требуется диагностика. Сеть не изменялась.";return}
  if j.Guard && (disconnectOwner=="" || disconnectOwner!=j.Owner){
   if disconnectOwner=="" && runTunGuard("revoke-tun")!=nil{
    recoveryNotice="Не удалось проверить отзыв разрешения TUN. Требуется восстановление владельцем."

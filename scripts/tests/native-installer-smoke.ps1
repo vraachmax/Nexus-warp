@@ -212,6 +212,20 @@ try {
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
         if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Intentional disconnect failed to restore TCP' }
         Write-Host 'PASS: SCM recovered with live child terminated, LUID permits revoked and direct TCP blocked until owner release'
+        # Reproduce persistent WFP objects left without their owner journal.
+        Stop-Service -Name $serviceName -ErrorAction Stop
+        & $guard arm (Join-Path $installDir 'native\xray.exe') '192.0.2.1' 443 tcp
+        if ($LASTEXITCODE -ne 0) { throw 'Orphan policy fixture failed' }
+        Start-Service -Name $serviceName -ErrorAction Stop
+        $state = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
+        if ($state.status -ne 200 -or !$state.body.recoveryPending) { throw 'Missing owner journal was treated as clean' }
+        $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
+        if ($off.status -ne 409 -or (& $guard status) -ne '5' -or (Test-Probe)) { throw 'Ownerless WFP rules were released' }
+        & $guard clear
+        if ($LASTEXITCODE -ne 0) { throw 'Administrative release failed' }
+        $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
+        if ($off.status -ne 200 -or $off.body.recoveryPending -or !(Test-Probe)) { throw 'Recovery after administrative release failed' }
+        Write-Host 'PASS: ownerless WFP policy retained until administrative recovery'
     } finally {
         & $guard clear
         if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }

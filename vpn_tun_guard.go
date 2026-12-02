@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -29,15 +30,31 @@ func guardEndpoint(node map[string]any, engine string) ([]string, error) {
 	return []string{ip.String(), strconv.Itoa(port), protocol}, nil
 }
 
-func runTunGuard(args ...string) error {
+func tunGuardOutput(args ...string) ([]byte, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), "NexusWfpGuard.exe"), args...).Run() != nil {
-		return errors.New("Не удалось применить операцию WFP NEXUS")
+	out, err := exec.CommandContext(ctx, filepath.Join(filepath.Dir(exe), "NexusWfpGuard.exe"), args...).Output()
+	if err != nil {
+		return nil, errors.New("Не удалось применить операцию WFP NEXUS")
 	}
-	return nil
+	return out, nil
+}
+func runTunGuard(args ...string) error {
+	_, err := tunGuardOutput(args...)
+	return err
+}
+func registeredGuardFilters() (int, error) {
+	raw, err := tunGuardOutput("status")
+	if err != nil {
+		return 0, err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || n < 0 || n > 8 {
+		return 0, errors.New("Не удалось прочитать состояние фильтров WFP")
+	}
+	return n, nil
 }
