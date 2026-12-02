@@ -154,14 +154,14 @@ jobs:
           $dll = (Get-FileHash "$bin/wintun.dll").Hash.ToLowerInvariant()
           go test -c -ldflags "-X nexus-connect.xrayCoreHash=$core -X nexus-connect.xrayWintunHash=$dll" -o $exe .
           if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test build failed' }
-          $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 210; & '$guard' clear`"" -PassThru
+          $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 290; & '$guard' clear`"" -PassThru
           try {
             # Limit diagnostic output to WFP drops for the reserved test destination.
             auditpol /set /subcategory:"Filtering Platform Connection" /failure:enable
             auditpol /set /subcategory:"Filtering Platform Packet Drop" /failure:enable
             $started = Get-Date
             $env:NEXUS_GUARD_LIVE = '1'
-            & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=195s'
+            & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=270s'
             if ($LASTEXITCODE -ne 0) {
               Get-WinEvent -FilterHashtable @{LogName='Security'; Id=5152,5157; StartTime=$started} -ErrorAction SilentlyContinue | ForEach-Object {
                 $values=@{}

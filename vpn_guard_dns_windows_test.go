@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 )
+
+var errUnexpectedDNS = errors.New("unexpected DNS response")
 
 // Each exchange has a new question and ID so a delayed answer cannot satisfy
 // the next control. No OS resolver, local cache or HTTP proxy is involved.
@@ -52,7 +55,7 @@ func exchangeGuardDNS(c net.Conn, tcp bool) error {
 		answer = buf[:n]
 	}
 	if len(answer) < len(q) || answer[2]&0x80 == 0 || !bytes.Equal(answer[:2], q[:2]) || !bytes.Equal(answer[12:len(q)], q[12:]) {
-		return fmt.Errorf("unexpected DNS response")
+		return errUnexpectedDNS
 	}
 	return nil
 }
@@ -86,11 +89,18 @@ func openGuardDNS(t *testing.T, server string, src net.IP) guardDNSFlows {
 }
 func (flows guardDNSFlows) requireBlocked(t *testing.T, phase string) {
 	t.Helper()
-	if exchangeGuardDNS(flows.udp, false) == nil {
-		t.Fatalf("%s: pre-existing physical UDP DNS flow received a reply", phase)
-	}
-	if exchangeGuardDNS(flows.tcp, true) == nil {
-		t.Fatalf("%s: pre-existing physical TCP DNS flow received a reply", phase)
+	for _, flow := range []struct {
+		c   net.Conn
+		tcp bool
+	}{{flows.udp, false}, {flows.tcp, true}} {
+		err := exchangeGuardDNS(flow.c, flow.tcp)
+		if err == nil || errors.Is(err, errUnexpectedDNS) {
+			t.Fatalf("%s: pre-existing physical %s DNS socket received a reply", phase, flow.c.LocalAddr().Network())
+		}
+		var op *net.OpError
+		if !errors.As(err, &op) && !errors.Is(err, io.EOF) {
+			t.Fatalf("%s: indeterminate DNS result: %v", phase, err)
+		}
 	}
 }
 func guardResolver(t *testing.T, src net.IP) string {

@@ -36,6 +36,7 @@ type tunSession struct {
  routes routeSamples
  routeChecked time.Time
  guarded bool
+ guardInterrupted bool
  routeHealthy bool
 }
 

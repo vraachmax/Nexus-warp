@@ -34,10 +34,11 @@ func TestProtectedRoundTrip(t *testing.T) {
 		t.Skip("requires disposable Windows runner")
 	}
 	for _, engine := range []string{"xray", "mihomo"} {
-		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine) })
+		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine, false) })
 	}
+	t.Run("route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, "xray", true) })
 }
-func checkProtectedRoundTrip(t *testing.T, engine string) {
+func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	core, err := verifiedXrayCore()
 	if err != nil {
 		t.Fatal(err)
@@ -274,12 +275,35 @@ func checkProtectedRoundTrip(t *testing.T, engine string) {
 			}
 		}
 	}
-	if err = s.cmd.Process.Kill(); err != nil {
+	if routeLoss {
+		// Override only the IPv4 monitor probe on the disposable VM. Keep
+		// the route until the monitor has revoked the permits and stopped Xray.
+		create := fmt.Sprintf(`$ErrorActionPreference='Stop'
+        $nic=Get-NetIPAddress -IPAddress '%s' -AddressFamily IPv4
+        $gw=(Get-NetRoute -InterfaceIndex $nic.InterfaceIndex -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).NextHop
+        if (!$gw -or (Get-NetRoute -DestinationPrefix '1.1.1.1/32' -ErrorAction SilentlyContinue)) { throw 'conflicting test route' }
+        $r=New-NetRoute -DestinationPrefix '1.1.1.1/32' -InterfaceIndex $nic.InterfaceIndex -NextHop $gw -PolicyStore ActiveStore
+        [Console]::Write($r.NextHop)`, endpoint)
+		raw, e := routePowerShell(create)
+		if e != nil {
+			t.Fatalf("cannot install control route: %v", e)
+		}
+		gw := net.ParseIP(strings.TrimSpace(string(raw)))
+		if gw == nil {
+			t.Fatal("missing test gateway")
+		}
+		defer func() {
+			script := fmt.Sprintf(`$ErrorActionPreference='Stop'; $nic=Get-NetIPAddress -IPAddress '%s' -AddressFamily IPv4; Remove-NetRoute -DestinationPrefix '1.1.1.1/32' -InterfaceIndex $nic.InterfaceIndex -NextHop '%s' -PolicyStore ActiveStore -Confirm:$false`, endpoint, gw)
+			if _, e := routePowerShell(script); e != nil {
+				t.Error("test route cleanup failed", e)
+			}
+		}()
+	} else if err = s.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	select {
 	case <-s.done:
-	case <-time.After(8 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("core did not exit")
 	}
 	deadline := time.Now().Add(12 * time.Second)
@@ -297,7 +321,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	physicalDNS.requireBlocked(t, "engine crashed")
+	physicalDNS.requireBlocked(t, "engine stopped")
 	// Confirm network recovery through the owner path before opening fresh sockets.
 	tunMu.Lock()
 	recoverTunFor(recoveryRoot, "owner")
