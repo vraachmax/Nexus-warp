@@ -104,7 +104,9 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 	defer echo.Close()
 	var received, echoes atomic.Int32
 	go func() {
-		var b [64]byte
+		// Winsock reports WSAEMSGSIZE for oversized datagrams; consume the
+		// whole message before comparing the test payload.
+		var b [65535]byte
 		for {
 			n, addr, e := echo.ReadFrom(b[:])
 			if e != nil {
@@ -132,7 +134,22 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		"redirect":   originAddr.String(),
 		"finalRules": []any{map[string]any{"action": "allow", "ip": []string{originAddr.IP.String() + "/32"}, "port": originAddr.Port}},
 	}
-	peer := map[string]any{"log": map[string]string{"loglevel": "info"}, "inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "sendThrough": originAddr.IP.String(), "settings": forward}}}
+	peer := map[string]any{
+		"log": map[string]string{"loglevel": "info"},
+		"inbounds": []any{map[string]any{
+			"listen": endpoint.String(), "port": port, "protocol": "trojan",
+			"settings":       map[string]any{"clients": []any{map[string]string{"password": nonce}}},
+			"streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}},
+		}},
+		"outbounds": []any{
+			map[string]string{"tag": "discard", "protocol": "blackhole"},
+			map[string]any{"tag": "origin", "protocol": "freedom", "sendThrough": originAddr.IP.String(), "settings": forward},
+		},
+		"routing": map[string]any{"rules": []any{
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32"}, "network": "tcp", "port": 443, "outboundTag": "origin"},
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32"}, "network": "udp", "port": 18443, "outboundTag": "origin"},
+		}},
+	}
 	raw, err := json.Marshal(peer)
 	if err != nil {
 		t.Fatal(err)
