@@ -116,7 +116,14 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 	}
 	port := listener.Addr().(*net.TCPAddr).Port
 	listener.Close()
-	peer := map[string]any{"inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": map[string]string{"redirect": origin.Listener.Addr().String()}}}}
+	// Xray's server-side Freedom outbound blocks loopback by default for
+	// Trojan clients. Allow only the temporary HTTPS/UDP origin after redirect.
+	originAddr := origin.Listener.Addr().(*net.TCPAddr)
+	forward := map[string]any{
+		"redirect":   originAddr.String(),
+		"finalRules": []any{map[string]any{"action": "allow", "ip": []string{originAddr.IP.String() + "/32"}, "port": originAddr.Port}},
+	}
+	peer := map[string]any{"inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": forward}}}
 	raw, err := json.Marshal(peer)
 	if err != nil {
 		t.Fatal(err)
