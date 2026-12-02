@@ -214,6 +214,8 @@ func checkProtectedRoundTrip(t *testing.T, engine string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dnsServer := guardResolver(t, endpoint)
+	physicalDNS := openGuardDNS(t, dnsServer, endpoint)
 	recoveryRoot = t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
@@ -238,6 +240,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	physicalDNS.requireBlocked(t, "guard active")
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 5 * time.Second}
 	for _, ip := range []net.IP{target, target6} {
 		response, err := client.Get("https://" + net.JoinHostPort(ip.String(), "443") + "/data")
@@ -294,5 +297,16 @@ func checkProtectedRoundTrip(t *testing.T, engine string) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
+	physicalDNS.requireBlocked(t, "engine crashed")
+	// Confirm network recovery through the owner path before opening fresh sockets.
+	tunMu.Lock()
+	recoverTunFor(recoveryRoot, "owner")
+	pending := recoveryPending
+	tunMu.Unlock()
+	if pending {
+		t.Fatal("owner recovery incomplete")
+	}
+	openGuardDNS(t, dnsServer, endpoint)
+	t.Logf("%s: pre-existing physical TCP/UDP DNS sockets denied while protected and after crash; fresh DNS queries succeeded after owner release", engine)
 	t.Logf("%s: protected system IPv4 and IPv6 HTTPS and UDP round trips; stale interface permits revoked after core exit", engine)
 }
