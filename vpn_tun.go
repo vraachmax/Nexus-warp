@@ -154,6 +154,7 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
  // -t parses config without enabling the adapter.
  var check *exec.Cmd
  if engine=="xray"{check=exec.CommandContext(ctx,core,"run","-test","-config",path);check.Dir=dir}else{check=exec.CommandContext(ctx,core,"-t","-d",dir,"-f",path)}
+ if engine=="mihomo"{check.Env=append(os.Environ(),"SKIP_SYSTEM_IPV6_CHECK=true")}
  if check.Run()!=nil{return errors.New("Выбранный движок отклонил конфигурацию TUN")}
  if validateOnly{return nil}
  var endpoint []string
@@ -170,6 +171,9 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
  }
  lease.Close()
  if engine=="xray"{s.cmd=exec.Command(core,"run","-config",path);s.cmd.Dir=filepath.Dir(core);prepareXrayProcess(s.cmd)}else{s.cmd=exec.Command(core,"-d",dir,"-f",path)}
+ // The VPN can carry IPv6 over an IPv4-only uplink. Mihomo otherwise
+ // drops the configured TUN IPv6 address before it creates the adapter.
+ if engine=="mihomo"{s.cmd.Env=append(os.Environ(),"SKIP_SYSTEM_IPV6_CHECK=true")}
  if e=s.cmd.Start();e!=nil{recoverTun(recoveryRoot);return errors.New("Не удалось запустить сетевой движок")}
  release,e:=bindGateway(s.cmd.Process.Pid)
  if e!=nil{_ = s.cmd.Process.Kill();_ = s.cmd.Wait();recoverTun(recoveryRoot);return errors.New("Не удалось привязать движок к службе Windows")}
