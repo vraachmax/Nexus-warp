@@ -178,9 +178,10 @@ func launchTunLocked(ctx context.Context,root,owner,id,label string,node map[str
      checkNoTunRoutes()!=nil {return errors.New("Исходное состояние сети не подтверждено")}
   uplink,err:=guardedUplink(endpoint[0])
   if err!=nil||uplink!=previous.reconnect.uplink {return errors.New("Исходящий маршрут изменился")}
-  if err=runTunGuard("revoke-tun");err!=nil{return err}
-  count,err:=registeredGuardFilters()
-  if err!=nil||count!=5{return errors.New("Базовые фильтры WFP не подтверждены")}
+  if err=checkReconnectBase();err!=nil{
+   recoveryNotice=err.Error()
+   return err
+  }
  }else if allowRetry && guarded && engine=="xray" {
   if uplink,err:=guardedUplink(endpoint[0]);err==nil {
    s.reconnect=&guardedReconnect{node:node,probe:probe,uplink:uplink}
@@ -205,16 +206,7 @@ func launchTunLocked(ctx context.Context,root,owner,id,label string,node map[str
  go func(){
   exitErr:=s.cmd.Wait();release();_ = os.RemoveAll(dir);close(s.done)
   tunMu.Lock();defer tunMu.Unlock()
-  if currentTun==s{
-   currentTun=nil
-   recoverTun(recoveryRoot)
-   if s.guardInterrupted{recoveryNotice="Проверка системного маршрута или адаптера не пройдена. "+recoveryNotice}
-   tunNotice="Движок остановился. "+recoveryNotice
-   if !s.guarded{tunNotice+=" Обычная сеть может быть доступна."}
-   if exitErr!=nil && !s.started.IsZero() && !s.guardInterrupted && s.reconnect!=nil {
-    scheduleTunReconnectLocked(s)
-   }
-  }
+  handleTunExitLocked(s,exitErr,revokeTunPermits,checkReconnectBase)
  }()
  bound:=false
  readinessError:=errors.New("Не удалось подтвердить адаптер NEXUS")

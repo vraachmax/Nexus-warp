@@ -12,6 +12,9 @@ func checkGuardedReconnect(t *testing.T, first *tunSession, scenario, guard stri
 	if first.reconnect == nil {
 		t.Fatal("original endpoint uplink was not recorded")
 	}
+	if runTunGuard("check-base") == nil {
+		t.Fatal("base verification accepted active TUN permits")
+	}
 	if err := first.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +41,7 @@ func checkGuardedReconnect(t *testing.T, first *tunSession, scenario, guard stri
 		defer tunMu.Unlock()
 		return pendingTunReconnect == first
 	})
-	if count() != "5" {
+	if count() != "5" || runTunGuard("check-base") != nil {
 		t.Fatal("base WFP policy missing during retry delay")
 	}
 
