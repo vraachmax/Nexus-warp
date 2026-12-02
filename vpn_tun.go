@@ -183,7 +183,13 @@ func startTunLocked(ctx context.Context,root,owner,id,label string,node map[stri
  go func(){
   _=s.cmd.Wait();release();_ = os.RemoveAll(dir);close(s.done)
   tunMu.Lock();defer tunMu.Unlock()
-  if currentTun==s{currentTun=nil;recoverTun(recoveryRoot);tunNotice="Движок остановился. "+recoveryNotice+" Kill Switch не подтверждён; обычная сеть может быть доступна."}
+  if currentTun==s{
+   currentTun=nil
+   recoverTun(recoveryRoot)
+   if s.guardInterrupted{recoveryNotice="Проверка системного маршрута или адаптера не пройдена. "+recoveryNotice}
+   tunNotice="Движок остановился. "+recoveryNotice
+   if !s.guarded{tunNotice+=" Обычная сеть может быть доступна."}
+  }
  }()
  bound:=false
  readinessError:=errors.New("Не удалось подтвердить адаптер NEXUS")

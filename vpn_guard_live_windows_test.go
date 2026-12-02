@@ -242,6 +242,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		t.Fatal(err)
 	}
 	physicalDNS.requireBlocked(t, "guard active")
+	checkNewPhysicalDNSBlocked(t, "guard active", dnsServer, endpoint)
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 5 * time.Second}
 	for _, ip := range []net.IP{target, target6} {
 		response, err := client.Get("https://" + net.JoinHostPort(ip.String(), "443") + "/data")
@@ -322,6 +323,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		time.Sleep(150 * time.Millisecond)
 	}
 	physicalDNS.requireBlocked(t, "engine stopped")
+	checkNewPhysicalDNSBlocked(t, "engine stopped", dnsServer, endpoint)
 	// Confirm network recovery through the owner path before opening fresh sockets.
 	tunMu.Lock()
 	recoverTunFor(recoveryRoot, "owner")

@@ -17,3 +17,9 @@ The authenticated VPN TUN operation `connect-protected` takes the same sourceID,
 This operation is opt-in via IPC. The default UI connection retains its previous behavior. ALE connect filtering alone does not establish protection for all existing flows, packet forwarding, interface changes, reboot or DNS leakage. The controller continues to report killSwitch=false pending full validation.
 
 01.12.2026: the protected Windows test uses a local Trojan/TLS peer with a fresh certificate. A VLESS/Trojan TLS share link may specify a single SHA-256 certificate fingerprint in pcs (hex, optionally colon-separated). NEXUS passes that pin to the selected engine. The client keeps its usual trust configuration for links without a pin. The controlled HTTPS origin still requires Windows certificate verification.
+
+### Protected sessions after a route change
+
+Every ten seconds the controller checks the adapter and the selected Windows routes to the IPv4 and IPv6 probes. If a check fails in a protected session, the controller revokes the two TUN interface permits and stops the selected core. Its exit handler retries revocation. The persistent base policy and owner journal stay in place until an authorized disconnect. After a real change of network, a changed physical DNS digest may still require owner or administrator recovery as described above.
+
+The Windows integration test covers ordinary core termination and an IPv4 route conflict injected on a disposable runner. It checks TCP and UDP DNS sockets bound to the physical IPv4 interface. A lack of DNS replies on these sockets measures application-visible connectivity. Establishing that no DNS queries leave a physical adapter also requires an independent packet capture.

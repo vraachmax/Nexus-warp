@@ -30,6 +30,7 @@ func monitorTunRoutes(s *tunSession) {
 		s.routeHealthy = e == nil && adapter && routes.IPv4 && routes.IPv6
 		if s.guarded && (!s.routeHealthy || s.guardInterrupted) {
 			s.routeHealthy = false
+			s.guardInterrupted = true
 			// Drop stale LUID permits before stopping the core. The core waiter
 			// retries revocation and preserves the journal for the session owner.
 			if err := runTunGuard("revoke-tun"); err != nil {
@@ -41,7 +42,6 @@ func monitorTunRoutes(s *tunSession) {
 			}
 			// If termination failed and the process is still alive, retry next tick
 			// even if routing has since recovered: its permits may already be gone.
-			s.guardInterrupted = true
 		}
 		tunMu.Unlock()
 	}

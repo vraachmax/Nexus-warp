@@ -8,11 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/bits"
 	"net"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+const windowsIPUnicastIF = 31
 
 var errUnexpectedDNS = errors.New("unexpected DNS response")
 
@@ -62,15 +66,53 @@ func exchangeGuardDNS(c net.Conn, tcp bool) error {
 
 type guardDNSFlows struct{ tcp, udp net.Conn }
 
+// Winsock expects the IPv4 IP_UNICAST_IF index in network byte order.
+// A source address alone can still follow a different best route on Windows.
+func physicalDNSDialer(t *testing.T, src net.IP, tcp bool) net.Dialer {
+	t.Helper()
+	adapters, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, nic := range adapters {
+		addresses, err := nic.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, address := range addresses {
+			ip, _, err := net.ParseCIDR(address.String())
+			if err != nil || !ip.Equal(src) {
+				continue
+			}
+			index := int(bits.ReverseBytes32(uint32(nic.Index)))
+			d := net.Dialer{Timeout: 3 * time.Second, LocalAddr: &net.UDPAddr{IP: src}}
+			if tcp {
+				d.LocalAddr = &net.TCPAddr{IP: src}
+			}
+			d.Control = func(_, _ string, conn syscall.RawConn) error {
+				var setErr error
+				err := conn.Control(func(fd uintptr) { setErr = syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IP, windowsIPUnicastIF, index) })
+				if err != nil {
+					return err
+				}
+				if setErr != nil {
+					t.Errorf("cannot pin DNS socket to physical interface: %v", setErr)
+				}
+				return setErr
+			}
+			return d
+		}
+	}
+	t.Fatal("physical test interface unavailable")
+	return net.Dialer{}
+}
+
 func openGuardDNS(t *testing.T, server string, src net.IP) guardDNSFlows {
 	t.Helper()
 	var flows guardDNSFlows
 	for _, network := range []string{"udp4", "tcp4"} {
-		dial := net.Dialer{Timeout: 4 * time.Second, LocalAddr: &net.UDPAddr{IP: src}}
 		tcp := network == "tcp4"
-		if tcp {
-			dial.LocalAddr = &net.TCPAddr{IP: src}
-		}
+		dial := physicalDNSDialer(t, src, tcp)
 		conn, e := dial.Dial(network, net.JoinHostPort(server, "53"))
 		if e != nil {
 			t.Fatalf("physical %s DNS baseline unavailable: %v", network, e)
@@ -93,16 +135,33 @@ func (flows guardDNSFlows) requireBlocked(t *testing.T, phase string) {
 		c   net.Conn
 		tcp bool
 	}{{flows.udp, false}, {flows.tcp, true}} {
-		err := exchangeGuardDNS(flow.c, flow.tcp)
-		if err == nil || errors.Is(err, errUnexpectedDNS) {
-			t.Fatalf("%s: pre-existing physical %s DNS socket received a reply", phase, flow.c.LocalAddr().Network())
-		}
-		var op *net.OpError
-		if !errors.As(err, &op) && !errors.Is(err, io.EOF) {
-			t.Fatalf("%s: indeterminate DNS result: %v", phase, err)
-		}
+		requireDNSDenial(t, phase, flow.c.LocalAddr().Network(), exchangeGuardDNS(flow.c, flow.tcp))
 	}
 }
+func requireDNSDenial(t *testing.T, phase, network string, err error) {
+	t.Helper()
+	if err == nil || errors.Is(err, errUnexpectedDNS) {
+		t.Fatalf("%s: physical %s DNS socket received a reply", phase, network)
+	}
+	var op *net.OpError
+	if !errors.As(err, &op) && !errors.Is(err, io.EOF) {
+		t.Fatalf("%s: indeterminate DNS result: %v", phase, err)
+	}
+}
+func checkNewPhysicalDNSBlocked(t *testing.T, phase, server string, src net.IP) {
+	t.Helper()
+	for _, network := range []string{"udp4", "tcp4"} {
+		tcp := network == "tcp4"
+		d := physicalDNSDialer(t, src, tcp)
+		c, err := d.Dial(network, net.JoinHostPort(server, "53"))
+		if err == nil {
+			err = exchangeGuardDNS(c, tcp)
+			c.Close()
+		}
+		requireDNSDenial(t, phase, network, err)
+	}
+}
+
 func guardResolver(t *testing.T, src net.IP) string {
 	t.Helper()
 	script := fmt.Sprintf("$ErrorActionPreference='Stop'; $nic=Get-NetIPAddress -AddressFamily IPv4 -IPAddress '%s'; $dns=(Get-DnsClientServerAddress -AddressFamily IPv4 -InterfaceIndex $nic.InterfaceIndex).ServerAddresses; [Console]::Write(@($dns)[0])", src.String())
