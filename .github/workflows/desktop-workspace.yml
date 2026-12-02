@@ -161,8 +161,22 @@ jobs:
             auditpol /set /subcategory:"Filtering Platform Packet Drop" /failure:enable
             $started = Get-Date
             $env:NEXUS_GUARD_LIVE = '1'
-            & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=270s'
-            if ($LASTEXITCODE -ne 0) {
+            $uplink = (Find-NetRoute -RemoteIPAddress '192.0.2.1' | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' })
+            $mac = (Get-NetAdapter -InterfaceIndex $uplink.InterfaceIndex).MacAddress
+            $etl = Join-Path $env:RUNNER_TEMP 'protected-dns.etl'
+            $pcap = Join-Path $env:RUNNER_TEMP 'protected-dns.pcapng'
+            pktmon filter add NexusDNS -m $mac -p 53
+            if ($LASTEXITCODE) { throw 'Packet monitor filter failed' }
+            pktmon start --capture --comp nics --pkt-size 256 --file-name $etl
+            if ($LASTEXITCODE) { throw 'Packet monitor start failed' }
+            try {
+              & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=270s'
+              $testExit = $LASTEXITCODE
+            } finally {
+              pktmon stop
+              if ($LASTEXITCODE) { throw 'Packet monitor stop failed' }
+            }
+            if ($testExit -ne 0) {
               Get-WinEvent -FilterHashtable @{LogName='Security'; Id=5152,5157; StartTime=$started} -ErrorAction SilentlyContinue | ForEach-Object {
                 $values=@{}
                 ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $values[$_.Name]=$_.'#text' }
@@ -172,6 +186,10 @@ jobs:
               }
               throw 'Protected lifecycle test failed'
             }
+            pktmon etl2pcap $etl --out $pcap
+            if ($LASTEXITCODE) { throw 'Packet monitor conversion failed' }
+            python scripts/tests/check-guard-capture.py $pcap $mac $uplink.IPAddress
+            if ($LASTEXITCODE) { throw 'Physical DNS capture failed' }
           } finally {
             & $guard clear
             if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }

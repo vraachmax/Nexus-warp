@@ -22,12 +22,19 @@ var errUnexpectedDNS = errors.New("unexpected DNS response")
 
 // Each exchange has a new question and ID so a delayed answer cannot satisfy
 // the next control. No OS resolver, local cache or HTTP proxy is involved.
-func exchangeGuardDNS(c net.Conn, tcp bool) error {
+func exchangeGuardDNS(c net.Conn, tcp bool, marker string) error {
 	var seed [10]byte
 	if _, e := rand.Read(seed[:]); e != nil {
 		return e
 	}
-	q := []byte{seed[0], seed[1], 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 16}
+	transport := "-udp"
+	if tcp {
+		transport = "-tcp"
+	}
+	label := "nx-" + marker + transport
+	q := []byte{seed[0], seed[1], 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, byte(len(label))}
+	q = append(q, label...)
+	q = append(q, 16)
 	q = append(q, hex.EncodeToString(seed[2:])...)
 	q = append(q, 7, 'i', 'n', 'v', 'a', 'l', 'i', 'd', 0, 0, 1, 0, 1)
 	if e := c.SetDeadline(time.Now().Add(2 * time.Second)); e != nil {
@@ -91,7 +98,9 @@ func physicalDNSDialer(t *testing.T, src net.IP, tcp bool) net.Dialer {
 			}
 			d.Control = func(_, _ string, conn syscall.RawConn) error {
 				var setErr error
-				err := conn.Control(func(fd uintptr) { setErr = syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IP, windowsIPUnicastIF, index) })
+				err := conn.Control(func(fd uintptr) {
+					setErr = syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IP, windowsIPUnicastIF, index)
+				})
 				if err != nil {
 					return err
 				}
@@ -107,7 +116,7 @@ func physicalDNSDialer(t *testing.T, src net.IP, tcp bool) net.Dialer {
 	return net.Dialer{}
 }
 
-func openGuardDNS(t *testing.T, server string, src net.IP) guardDNSFlows {
+func openGuardDNS(t *testing.T, server string, src net.IP, marker string) guardDNSFlows {
 	t.Helper()
 	var flows guardDNSFlows
 	for _, network := range []string{"udp4", "tcp4"} {
@@ -118,7 +127,7 @@ func openGuardDNS(t *testing.T, server string, src net.IP) guardDNSFlows {
 			t.Fatalf("physical %s DNS baseline unavailable: %v", network, e)
 		}
 		t.Cleanup(func() { conn.Close() })
-		if e = exchangeGuardDNS(conn, tcp); e != nil {
+		if e = exchangeGuardDNS(conn, tcp, marker); e != nil {
 			t.Fatalf("physical %s DNS control failed: %v", network, e)
 		}
 		if tcp {
@@ -135,7 +144,7 @@ func (flows guardDNSFlows) requireBlocked(t *testing.T, phase string) {
 		c   net.Conn
 		tcp bool
 	}{{flows.udp, false}, {flows.tcp, true}} {
-		requireDNSDenial(t, phase, flow.c.LocalAddr().Network(), exchangeGuardDNS(flow.c, flow.tcp))
+		requireDNSDenial(t, phase, flow.c.LocalAddr().Network(), exchangeGuardDNS(flow.c, flow.tcp, phase))
 	}
 }
 func requireDNSDenial(t *testing.T, phase, network string, err error) {
@@ -155,7 +164,7 @@ func checkNewPhysicalDNSBlocked(t *testing.T, phase, server string, src net.IP) 
 		d := physicalDNSDialer(t, src, tcp)
 		c, err := d.Dial(network, net.JoinHostPort(server, "53"))
 		if err == nil {
-			err = exchangeGuardDNS(c, tcp)
+			err = exchangeGuardDNS(c, tcp, phase)
 			c.Close()
 		}
 		requireDNSDenial(t, phase, network, err)

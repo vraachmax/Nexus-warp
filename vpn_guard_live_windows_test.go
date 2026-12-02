@@ -216,7 +216,11 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		t.Fatal(err)
 	}
 	dnsServer := guardResolver(t, endpoint)
-	physicalDNS := openGuardDNS(t, dnsServer, endpoint)
+	scenario := engine
+	if routeLoss {
+		scenario = "route-loss"
+	}
+	physicalDNS := openGuardDNS(t, dnsServer, endpoint, scenario+"-before")
 	recoveryRoot = t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
@@ -241,8 +245,8 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	physicalDNS.requireBlocked(t, "guard active")
-	checkNewPhysicalDNSBlocked(t, "guard active", dnsServer, endpoint)
+	physicalDNS.requireBlocked(t, scenario+"-active")
+	checkNewPhysicalDNSBlocked(t, scenario+"-active", dnsServer, endpoint)
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 5 * time.Second}
 	for _, ip := range []net.IP{target, target6} {
 		response, err := client.Get("https://" + net.JoinHostPort(ip.String(), "443") + "/data")
@@ -322,8 +326,8 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	physicalDNS.requireBlocked(t, "engine stopped")
-	checkNewPhysicalDNSBlocked(t, "engine stopped", dnsServer, endpoint)
+	physicalDNS.requireBlocked(t, scenario+"-stopped")
+	checkNewPhysicalDNSBlocked(t, scenario+"-stopped", dnsServer, endpoint)
 	// Confirm network recovery through the owner path before opening fresh sockets.
 	tunMu.Lock()
 	recoverTunFor(recoveryRoot, "owner")
@@ -332,7 +336,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	if pending {
 		t.Fatal("owner recovery incomplete")
 	}
-	openGuardDNS(t, dnsServer, endpoint)
+	openGuardDNS(t, dnsServer, endpoint, scenario+"-after")
 	t.Logf("%s: pre-existing physical TCP/UDP DNS sockets denied while protected and after crash; fresh DNS queries succeeded after owner release", engine)
 	t.Logf("%s: protected system IPv4 and IPv6 HTTPS and UDP round trips; stale interface permits revoked after core exit", engine)
 }
