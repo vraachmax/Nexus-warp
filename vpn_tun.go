@@ -239,7 +239,7 @@ func tunStateLocked(owner string)map[string]any{
  if recoveryNotice!=""&&currentTun==nil{state["notice"]=recoveryNotice}
  s:=currentTun
  if s==nil{
-  if retry:=pendingTunReconnect;retry!=nil && retry.owner==owner {
+  if retry:=pendingTunReconnect;retry!=nil && retry.session.owner==owner {
    state["reconnecting"]=true
    state["experimentalWfpPolicy"]=true
   }
@@ -284,7 +284,7 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  if !body.Consent{fail(w,403,errors.New("Подтвердите сетевую операцию"));return}
  if body.Action!="connect-protected"&&body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"&&body.Action!="validate-xray"&&body.Action!="validate-auto"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
  if body.Action=="disconnect" {
-  cancelRunningTunReconnect(owner)
+  cancelOwnerTunReconnect(owner)
  }
  desktopLock.Lock();defer desktopLock.Unlock()
  tunMu.Lock();defer tunMu.Unlock()

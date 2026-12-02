@@ -42,7 +42,7 @@ func TestGuardedReconnect(t *testing.T) {
 	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
 		t.Skip("requires disposable Windows runner")
 	}
-	for _, scenario := range []string{"success", "unavailable", "disconnect", "disconnect-in-flight"} {
+	for _, scenario := range []string{"success", "unavailable", "disconnect", "disconnect-in-flight", "disconnect-at-start"} {
 		t.Run(scenario, func(t *testing.T) { checkProtectedRoundTrip(t, "xray", false, scenario) })
 	}
 }
@@ -290,13 +290,15 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		}
 		if retryScenario == "disconnect-in-flight" {
 			checkDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
+		} else if retryScenario == "disconnect-at-start" {
+			checkDisconnectAtReplacementStart(t, s)
 		} else {
 			checkGuardedReconnect(t, s, retryScenario, filepath.Join(filepath.Dir(core), "NexusWfpGuard.exe"))
 		}
 		if unexpectedPolicy.Load() {
 			t.Fatal("base policy was not the sole WFP policy during the replacement HTTPS probe")
 		}
-		if retryProbe.Load() != (retryScenario != "disconnect") {
+		if retryProbe.Load() != (retryScenario != "disconnect" && retryScenario != "disconnect-at-start") {
 			t.Fatal("unexpected replacement probe state")
 		}
 		if retryScenario == "unavailable" && rejectedHealth.Load() == 0 {

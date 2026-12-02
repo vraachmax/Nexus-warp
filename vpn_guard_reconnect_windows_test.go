@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"strings"
 	"testing"
@@ -43,7 +44,7 @@ func checkGuardedReconnect(t *testing.T, first *tunSession, scenario, guard stri
 	wait(time.Second*6, func() bool {
 		tunMu.Lock()
 		defer tunMu.Unlock()
-		return pendingTunReconnect == first
+		return pendingTunReconnect != nil && pendingTunReconnect.session == first
 	})
 	if count() != "5" || runTunGuard("check-base") != nil {
 		t.Fatal("base WFP policy missing during retry delay")
@@ -52,7 +53,7 @@ func checkGuardedReconnect(t *testing.T, first *tunSession, scenario, guard stri
 	if scenario == "disconnect" {
 		tunMu.Lock()
 		cancelTunReconnectLocked("another-user")
-		denied := pendingTunReconnect == first
+		denied := pendingTunReconnect != nil && pendingTunReconnect.session == first
 		cancelTunReconnectLocked(first.owner)
 		recoverTunFor(recoveryRoot, first.owner)
 		tunMu.Unlock()
@@ -117,6 +118,75 @@ func checkDisconnectDuringReplacement(t *testing.T, first *tunSession, ready <-c
 		t.Fatal("replacement did not reach a successful controlled HTTPS probe")
 	}
 
+	checkOwnerDisconnect(t, first.owner, func() {
+		select {
+		case err := <-cancelled:
+			if err != context.Canceled {
+				t.Fatalf("owner did not cancel the running attempt: %v", err)
+			}
+		case <-time.After(6 * time.Second):
+			t.Fatal("controller did not cancel before acquiring its cleanup lock")
+		}
+
+		tunMu.Lock()
+		defer tunMu.Unlock()
+		if currentTun != nil || pendingTunReconnect != nil || !recoveryPending || tunStateLocked(first.owner)["active"] != false {
+			t.Fatal("cancelled attempt published a replacement session or lost recovery state")
+		}
+		if err := checkReconnectBase(); err != nil {
+			t.Fatalf("cancelled attempt changed WFP before authorized release: %v", err)
+		}
+	})
+}
+
+// Drive the real exit and start handlers under tunMu. The timer and the
+// engine waiter cannot advance until the controlled transition completes.
+func checkDisconnectAtReplacementStart(t *testing.T, first *tunSession) {
+	t.Helper()
+	tunMu.Lock()
+	if err := first.cmd.Process.Kill(); err != nil {
+		tunMu.Unlock()
+		t.Fatal(err)
+	}
+	select {
+	case <-first.done:
+	case <-time.After(8 * time.Second):
+		tunMu.Unlock()
+		t.Fatal("original engine did not exit")
+	}
+	handleTunExitLocked(first, errors.New("controlled engine exit"), revokeTunPermits, checkReconnectBase)
+	attempt := pendingTunReconnect
+	if attempt == nil {
+		notice := recoveryNotice
+		tunMu.Unlock()
+		t.Fatal("replacement was not queued: " + notice)
+	}
+
+	// Keep the worker at the transition before issuing the real owner
+	// request. Its early cancellation must complete while tunMu is held.
+	checkOwnerDisconnect(t, first.owner, func() {
+		defer tunMu.Unlock()
+		select {
+		case <-attempt.ctx.Done():
+			if attempt.ctx.Err() != context.Canceled {
+				t.Fatal(attempt.ctx.Err())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("owner cancellation was not visible at the queued-to-starting transition")
+		}
+		startTunReconnectLocked(attempt)
+		if currentTun != nil || pendingTunReconnect != nil || !recoveryPending || tunStateLocked(first.owner)["active"] != false {
+			t.Fatal("cancelled queued attempt started a replacement or lost recovery state")
+		}
+		if err := checkReconnectBase(); err != nil {
+			t.Fatalf("base filters before owner release: %v", err)
+		}
+	})
+}
+
+func checkOwnerDisconnect(t *testing.T, owner string, check func()) {
+	t.Helper()
+
 	previousMode := controllerServiceMode
 	controllerServiceMode = true
 	defer func() { controllerServiceMode = previousMode }()
@@ -124,7 +194,7 @@ func checkDisconnectDuringReplacement(t *testing.T, first *tunSession, ready <-c
 	request := controllerRequest{Path: "api/vpn-tun", Method: "POST", Body: json.RawMessage(`{"action":"disconnect","consent":true}`)}
 	response := make(chan controllerResponse, 1)
 	desktopLock.Lock()
-	go func() { response <- controllerDispatchScoped(controller, request, first.owner) }()
+	go func() { response <- controllerDispatchScoped(controller, request, owner) }()
 	defer func() {
 		desktopLock.Unlock()
 		select {
@@ -140,21 +210,5 @@ func checkDisconnectDuringReplacement(t *testing.T, first *tunSession, ready <-c
 			t.Error("owner disconnect did not complete")
 		}
 	}()
-	select {
-	case err := <-cancelled:
-		if err != context.Canceled {
-			t.Fatalf("owner did not cancel the running attempt: %v", err)
-		}
-	case <-time.After(6 * time.Second):
-		t.Fatal("controller did not cancel before acquiring its cleanup lock")
-	}
-
-	tunMu.Lock()
-	defer tunMu.Unlock()
-	if currentTun != nil || pendingTunReconnect != nil || !recoveryPending || tunStateLocked(first.owner)["active"] != false {
-		t.Fatal("cancelled attempt published a replacement session or lost recovery state")
-	}
-	if err := checkReconnectBase(); err != nil {
-		t.Fatalf("cancelled attempt changed WFP before authorized release: %v", err)
-	}
+	check()
 }

@@ -17,35 +17,40 @@ type guardedReconnect struct {
 	uplink string
 }
 
-// tunMu protects the scheduled retry, currentTun and the recovery journal.
-// Only the live service process has the approved node and a retry budget.
-var pendingTunReconnect *tunSession
+type tunReconnectAttempt struct {
+	session *tunSession
+	ctx     context.Context
+	cancel  context.CancelFunc
+}
+
+// tunMu protects the queued attempt and the existing tunnel lifecycle.
+var pendingTunReconnect *tunReconnectAttempt
 
 func cancelTunReconnectLocked(owner string) {
-	if pendingTunReconnect != nil && (owner == "" || owner == pendingTunReconnect.owner) {
+	if attempt := pendingTunReconnect; attempt != nil && (owner == "" || owner == attempt.session.owner) {
+		cancelOwnerTunReconnect(attempt.session.owner)
 		pendingTunReconnect = nil
 	}
 }
 
-// The controller can signal cancellation before taking tunMu. This mutex
-// serializes that signal with committing the replacement's WFP permits.
-var runningTunReconnect struct {
+// One identity spans queueing, startup and the final WFP bind. The handler
+// takes only this mutex when recording cancellation before acquiring tunMu.
+var tunReconnectControl struct {
 	sync.Mutex
-	owner  string
-	cancel context.CancelFunc
+	attempt *tunReconnectAttempt
 }
 
-func cancelRunningTunReconnect(owner string) {
-	runningTunReconnect.Lock()
-	defer runningTunReconnect.Unlock()
-	if runningTunReconnect.owner == owner && runningTunReconnect.cancel != nil {
-		runningTunReconnect.cancel()
+func cancelOwnerTunReconnect(owner string) {
+	tunReconnectControl.Lock()
+	defer tunReconnectControl.Unlock()
+	if attempt := tunReconnectControl.attempt; attempt != nil && attempt.session.owner == owner {
+		attempt.cancel()
 	}
 }
 
 func bindReplacementTun(ctx context.Context) error {
-	runningTunReconnect.Lock()
-	defer runningTunReconnect.Unlock()
+	tunReconnectControl.Lock()
+	defer tunReconnectControl.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -54,7 +59,7 @@ func bindReplacementTun(ctx context.Context) error {
 	if err := runTunGuard("bind"); err != nil {
 		return err
 	}
-	runningTunReconnect.cancel = nil
+	tunReconnectControl.attempt = nil
 	return nil
 }
 
@@ -91,32 +96,44 @@ func handleTunExitLocked(s *tunSession, exitErr error, revoke, checkBase func() 
 const reconnectScheduledNotice = "Защищённое подключение прервано. Ожидается одна попытка переподключения."
 
 func scheduleTunReconnectLocked(s *tunSession) {
-	pendingTunReconnect = s
+	ctx, cancel := context.WithCancel(context.Background())
+	attempt := &tunReconnectAttempt{session: s, ctx: ctx, cancel: cancel}
+	tunReconnectControl.Lock()
+	tunReconnectControl.attempt = attempt
+	tunReconnectControl.Unlock()
+	pendingTunReconnect = attempt
 	recoveryNotice = reconnectScheduledNotice
 	go func() {
 		time.Sleep(guardedReconnectDelay)
 		tunMu.Lock()
 		defer tunMu.Unlock()
-		if pendingTunReconnect != s {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), guardedReconnectTimeout)
-		runningTunReconnect.Lock()
-		runningTunReconnect.owner = s.owner
-		runningTunReconnect.cancel = cancel
-		runningTunReconnect.Unlock()
-		defer func() {
-			runningTunReconnect.Lock()
-			runningTunReconnect.owner = ""
-			runningTunReconnect.cancel = nil
-			runningTunReconnect.Unlock()
-			cancel()
-		}()
-		pendingTunReconnect = nil
-		err := launchTunLocked(ctx, filepath.Dir(s.dir), s.owner, s.id, s.label,
-			s.reconnect.node, false, true, s.engine, s.reconnect.probe, s, false)
-		if err != nil && recoveryNotice == reconnectScheduledNotice {
-			recoveryNotice = "Переподключение не подтверждено. Для восстановления сети требуется отключение владельцем."
-		}
+		startTunReconnectLocked(attempt)
 	}()
+}
+
+func startTunReconnectLocked(attempt *tunReconnectAttempt) {
+	defer func() {
+		tunReconnectControl.Lock()
+		defer tunReconnectControl.Unlock()
+		if tunReconnectControl.attempt == attempt {
+			tunReconnectControl.attempt = nil
+		}
+		attempt.cancel()
+	}()
+	if pendingTunReconnect != attempt {
+		return
+	}
+	pendingTunReconnect = nil
+	if attempt.ctx.Err() != nil {
+		recoveryNotice = "Повтор отменён владельцем. Базовая блокировка WFP сохранена."
+		return
+	}
+	ctx, cancel := context.WithTimeout(attempt.ctx, guardedReconnectTimeout)
+	defer cancel()
+	s := attempt.session
+	err := launchTunLocked(ctx, filepath.Dir(s.dir), s.owner, s.id, s.label,
+		s.reconnect.node, false, true, s.engine, s.reconnect.probe, s, false)
+	if err != nil && recoveryNotice == reconnectScheduledNotice {
+		recoveryNotice = "Переподключение не подтверждено. Для восстановления сети требуется отключение владельцем."
+	}
 }
