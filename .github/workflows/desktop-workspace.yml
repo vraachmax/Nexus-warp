@@ -143,7 +143,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Crash fixture failed" }
           python scripts/tests/xray-tun-live.py "$env:RUNNER_TEMP/nexus-xray-fixture/native/mihomo.exe" --crash
           if ($LASTEXITCODE -ne 0) { throw "Mihomo packet or cleanup check failed" }
-      - name: Verify protected system TUN through a local Trojan TLS peer
+      - name: Verify protected system TUN through local Trojan and Hysteria2 peers
         shell: pwsh
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'nexus-xray-fixture/native'
@@ -154,19 +154,19 @@ jobs:
           $dll = (Get-FileHash "$bin/wintun.dll").Hash.ToLowerInvariant()
           go test -c -ldflags "-X nexus-connect.xrayCoreHash=$core -X nexus-connect.xrayWintunHash=$dll" -o $exe .
           if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test build failed' }
-          $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 120; & '$guard' clear`"" -PassThru
+          $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 210; & '$guard' clear`"" -PassThru
           try {
             # Limit diagnostic output to WFP drops for the reserved test destination.
             auditpol /set /subcategory:"Filtering Platform Connection" /failure:enable
             auditpol /set /subcategory:"Filtering Platform Packet Drop" /failure:enable
             $started = Get-Date
             $env:NEXUS_GUARD_LIVE = '1'
-            & $exe '-test.v' '-test.run=^TestProtectedXrayRoundTrip$' '-test.timeout=105s'
+            & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=195s'
             if ($LASTEXITCODE -ne 0) {
               Get-WinEvent -FilterHashtable @{LogName='Security'; Id=5152,5157; StartTime=$started} -ErrorAction SilentlyContinue | ForEach-Object {
                 $values=@{}
                 ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $values[$_.Name]=$_.'#text' }
-                if (($values.SourceAddress -eq '198.18.253.17' -or $values.DestAddress -eq '198.18.253.17') -and $values.Protocol -eq '17') {
+                if (($values.SourceAddress -eq '192.0.2.17' -or $values.DestAddress -eq '192.0.2.17') -and $values.Protocol -eq '17') {
                   Write-Host "UDP fixture WFP drop: event=$($_.Id) src=$($values.SourceAddress):$($values.SourcePort) dst=$($values.DestAddress):$($values.DestPort) layer=$($values.LayerName) filter=$($values.FilterRTID)"
                 }
               }

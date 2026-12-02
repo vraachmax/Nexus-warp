@@ -155,7 +155,6 @@ func validateXrayTun(ctx context.Context,root string,n map[string]any)error{
 
 // The probe is explicitly routed through the selected VPN outbound.
 // It is evidence of proxy HTTPS connectivity, not full Windows route coverage.
-func xrayProbe(ctx context.Context,s *tunSession)(int,error){return xrayProbeURL(ctx,s,"https://www.gstatic.com/generate_204")}
 func xrayProbeURL(ctx context.Context,s *tunSession,target string)(int,error){
  proxy:=&url.URL{Scheme:"http",Host:s.controller,User:url.UserPassword("nexus",s.secret)}
  tr:=&http.Transport{Proxy:http.ProxyURL(proxy),DisableKeepAlives:true}

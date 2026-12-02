@@ -29,10 +29,15 @@ import (
 
 // Opt-in only on a disposable Windows VM. Use the same probe implementation and
 // connection lifecycle as the service, with a controlled HTTPS origin.
-func TestProtectedXrayRoundTrip(t *testing.T) {
+func TestProtectedRoundTrip(t *testing.T) {
 	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
 		t.Skip("requires disposable Windows runner")
 	}
+	for _, engine := range []string{"xray", "mihomo"} {
+		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine) })
+	}
+}
+func checkProtectedRoundTrip(t *testing.T, engine string) {
 	core, err := verifiedXrayCore()
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +49,8 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 	}
 	endpoint := ifaceConn.LocalAddr().(*net.UDPAddr).IP
 	ifaceConn.Close()
-	target := net.ParseIP("198.18.253.17")
+	target := net.ParseIP("192.0.2.17")
+	target6 := net.ParseIP("2001:db8::17")
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -53,7 +59,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert := x509.Certificate{SerialNumber: serial, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{target, endpoint}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, KeyUsage: x509.KeyUsageDigitalSignature}
+	cert := x509.Certificate{SerialNumber: serial, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IPAddresses: []net.IP{target, target6, endpoint}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, KeyUsage: x509.KeyUsageDigitalSignature}
 	der, err := x509.CreateCertificate(rand.Reader, &cert, &cert, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
@@ -146,9 +152,25 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 			map[string]any{"tag": "origin", "protocol": "freedom", "sendThrough": originAddr.IP.String(), "settings": forward},
 		},
 		"routing": map[string]any{"rules": []any{
-			map[string]any{"type": "field", "ip": []string{target.String() + "/32"}, "network": "tcp", "port": 443, "outboundTag": "origin"},
-			map[string]any{"type": "field", "ip": []string{target.String() + "/32"}, "network": "udp", "port": 18443, "outboundTag": "origin"},
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "tcp", "port": 443, "outboundTag": "origin"},
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "udp", "port": 18443, "outboundTag": "origin"},
 		}},
+	}
+	if engine == "mihomo" {
+		socket, e := net.ListenUDP("udp4", &net.UDPAddr{IP: endpoint})
+		if e != nil {
+			t.Fatal(e)
+		}
+		port = socket.LocalAddr().(*net.UDPAddr).Port
+		socket.Close()
+		inbound := peer["inbounds"].([]any)[0].(map[string]any)
+		inbound["port"] = port
+		inbound["protocol"] = "hysteria"
+		inbound["settings"] = map[string]any{"version": 2, "users": []any{map[string]string{"auth": nonce}}}
+		stream := inbound["streamSettings"].(map[string]any)
+		stream["network"] = "hysteria"
+		stream["hysteriaSettings"] = map[string]int{"version": 2}
+		stream["tlsSettings"].(map[string]any)["alpn"] = []string{"h3"}
 	}
 	raw, err := json.Marshal(peer)
 	if err != nil {
@@ -171,7 +193,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 			if strings.Contains(line, "blocked target") {
 				t.Log(strings.ReplaceAll(line, nonce, "[test credential]"))
 			}
-			if strings.Contains(line, "tunnelling request to udp:198.18.253.17:18443") {
+			if strings.Contains(line, "tunnelling request to udp:192.0.2.17:18443") {
 				select {
 				case peerUDP <- struct{}{}:
 				default:
@@ -184,7 +206,11 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 	}
 	defer func() { server.Process.Kill(); server.Wait() }()
 	peerDigest := sha256.Sum256(der)
-	node, err := desktopNode(fmt.Sprintf("trojan://%s@%s:%d?security=tls&pcs=%x", nonce, endpoint, port, peerDigest))
+	link := fmt.Sprintf("trojan://%s@%s:%d?security=tls&pcs=%x", nonce, endpoint, port, peerDigest)
+	if engine == "mihomo" {
+		link = fmt.Sprintf("hysteria2://%s@%s:%d", nonce, endpoint, port)
+	}
+	node, err := desktopNode(link)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,10 +218,10 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
 	probe := func(ctx context.Context, s *tunSession) (int, error) {
-		return xrayProbeURL(ctx, s, "https://"+target.String()+"/health")
+		return probeTunURL(ctx, s, "https://"+target.String()+"/health")
 	}
 	tunMu.Lock()
-	err = startTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, "xray", probe)
+	err = startTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, engine, probe)
 	s := currentTun
 	tunMu.Unlock()
 	defer func() {
@@ -213,34 +239,36 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 5 * time.Second}
-	response, err := client.Get("https://" + target.String() + "/data")
-	if err != nil {
-		t.Fatal(err)
-	}
-	response.Body.Close()
-	if response.StatusCode != 200 || response.Header.Get("X-Nexus-Test") != nonce {
-		t.Fatal("HTTPS origin mismatch")
-	}
-	udp, err := net.DialTimeout("udp4", target.String()+":18443", 5*time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer udp.Close()
-	var result [64]byte
-	for attempt := 0; attempt < 3; attempt++ {
-		udp.SetDeadline(time.Now().Add(3 * time.Second))
-		if _, err = udp.Write(challenge); err != nil {
+	for _, ip := range []net.IP{target, target6} {
+		response, err := client.Get("https://" + net.JoinHostPort(ip.String(), "443") + "/data")
+		if err != nil {
 			t.Fatal(err)
 		}
-		n, readErr := udp.Read(result[:])
-		if readErr == nil {
-			if hex.EncodeToString(result[:n]) != nonce {
-				t.Fatal("UDP payload mismatch")
-			}
-			break
+		response.Body.Close()
+		if response.StatusCode != 200 || response.Header.Get("X-Nexus-Test") != nonce {
+			t.Fatal("HTTPS origin mismatch")
 		}
-		if attempt == 2 {
-			t.Fatalf("UDP round trip failed: peer observed UDP=%v, origin receipts=%d, replies=%d: %v", len(peerUDP) > 0, received.Load(), echoes.Load(), readErr)
+		udp, err := net.DialTimeout("udp", net.JoinHostPort(ip.String(), "18443"), 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udp.Close()
+		var result [64]byte
+		for attempt := 0; attempt < 3; attempt++ {
+			udp.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err = udp.Write(challenge); err != nil {
+				t.Fatal(err)
+			}
+			n, readErr := udp.Read(result[:])
+			if readErr == nil {
+				if hex.EncodeToString(result[:n]) != nonce {
+					t.Fatal("UDP payload mismatch")
+				}
+				break
+			}
+			if attempt == 2 {
+				t.Fatalf("UDP round trip failed: peer observed UDP=%v, origin receipts=%d, replies=%d: %v", len(peerUDP) > 0, received.Load(), echoes.Load(), readErr)
+			}
 		}
 	}
 	if err = s.cmd.Process.Kill(); err != nil {
@@ -266,5 +294,5 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	t.Log("protected Xray: HTTPS readiness through Trojan/TLS, system TCP and UDP payloads through TUN, interface permits revoked after forced exit")
+	t.Logf("%s: protected system IPv4 and IPv6 HTTPS and UDP round trips; stale interface permits revoked after core exit", engine)
 }

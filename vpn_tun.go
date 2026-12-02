@@ -89,8 +89,11 @@ func tunRequest(ctx context.Context,s *tunSession,method,path string,body []byte
  return io.ReadAll(io.LimitReader(resp.Body,65536))
 }
 func tunProbe(ctx context.Context,s *tunSession)(int,error){
- if s.engine=="xray"{return xrayProbe(ctx,s)}
- q:=url.Values{"url":{"https://www.gstatic.com/generate_204"},"timeout":{"5000"}}
+ return probeTunURL(ctx,s,"https://www.gstatic.com/generate_204")
+}
+func probeTunURL(ctx context.Context,s *tunSession,target string)(int,error){
+ if s.engine=="xray"{return xrayProbeURL(ctx,s,target)}
+ q:=url.Values{"url":{target},"timeout":{"5000"}}
  data,e:=tunRequest(ctx,s,"GET","/proxies/Nexus%20tunnel/delay?"+q.Encode(),nil)
  if e!=nil{return 0,e}
  var d struct{Delay int}
