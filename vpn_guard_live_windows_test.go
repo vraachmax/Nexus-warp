@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -21,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -100,6 +102,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer echo.Close()
+	var echoes atomic.Int32
 	go func() {
 		var b [64]byte
 		for {
@@ -107,7 +110,9 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 			if e != nil {
 				return
 			}
-			echo.WriteTo(b[:n], addr)
+			if _, err := echo.WriteTo(b[:n], addr); err == nil {
+				echoes.Add(1)
+			}
 		}
 	}()
 	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: endpoint})
@@ -123,7 +128,7 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		"redirect":   originAddr.String(),
 		"finalRules": []any{map[string]any{"action": "allow", "ip": []string{originAddr.IP.String() + "/32"}, "port": originAddr.Port}},
 	}
-	peer := map[string]any{"inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": forward}}}
+	peer := map[string]any{"log": map[string]string{"loglevel": "info"}, "inbounds": []any{map[string]any{"listen": endpoint.String(), "port": port, "protocol": "trojan", "settings": map[string]any{"clients": []any{map[string]string{"password": nonce}}}, "streamSettings": map[string]any{"security": "tls", "tlsSettings": map[string]any{"certificates": []any{map[string]string{"certificateFile": certFile, "keyFile": keyFile}}}}}}, "outbounds": []any{map[string]any{"protocol": "freedom", "settings": forward}}}
 	raw, err := json.Marshal(peer)
 	if err != nil {
 		t.Fatal(err)
@@ -133,6 +138,22 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := exec.Command(core, "run", "-config", path)
+	events, err := server.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	peerUDP := make(chan struct{}, 1)
+	go func() {
+		scanner := bufio.NewScanner(events)
+		for scanner.Scan() {
+			if strings.Contains(scanner.Text(), "tunnelling request to udp:") {
+				select {
+				case peerUDP <- struct{}{}:
+				default:
+				}
+			}
+		}
+	}()
 	if err = server.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -180,14 +201,22 @@ func TestProtectedXrayRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer udp.Close()
-	udp.SetDeadline(time.Now().Add(5 * time.Second))
-	if _, err = udp.Write(challenge); err != nil {
-		t.Fatal(err)
-	}
 	var result [64]byte
-	n, err := udp.Read(result[:])
-	if err != nil || hex.EncodeToString(result[:n]) != nonce {
-		t.Fatalf("UDP round trip failed: %v", err)
+	for attempt := 0; attempt < 3; attempt++ {
+		udp.SetDeadline(time.Now().Add(3 * time.Second))
+		if _, err = udp.Write(challenge); err != nil {
+			t.Fatal(err)
+		}
+		n, readErr := udp.Read(result[:])
+		if readErr == nil {
+			if hex.EncodeToString(result[:n]) != nonce {
+				t.Fatal("UDP payload mismatch")
+			}
+			break
+		}
+		if attempt == 2 {
+			t.Fatalf("UDP round trip failed: peer observed UDP=%v, origin replies=%d: %v", len(peerUDP) > 0, echoes.Load(), readErr)
+		}
 	}
 	if err = s.cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
