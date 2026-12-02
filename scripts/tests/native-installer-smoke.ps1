@@ -1,0 +1,241 @@
+param([Parameter(Mandatory=$true)][string]$Installer)
+$ErrorActionPreference = 'Stop'
+$installerPath = (Resolve-Path -LiteralPath $Installer).Path
+$serviceName = 'NexusNativeController'
+$installDir = Join-Path $env:ProgramFiles 'NEXUS Native'
+if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Unexpected existing NEXUS service on clean test runner' }
+function Invoke-Controller([string]$Path,[string]$Method,[object]$Body) {
+    $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'NexusNativeController.v1', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Identification)
+    try {
+        $pipe.Connect(10000)
+        $utf8 = New-Object Text.UTF8Encoding($false)
+        $writer = New-Object IO.StreamWriter($pipe,$utf8,4096,$true)
+        $reader = New-Object IO.StreamReader($pipe,$utf8,$false,4096,$true)
+        $writer.WriteLine((@{path=$Path;method=$Method;body=$Body} | ConvertTo-Json -Compress -Depth 5))
+        $writer.Flush()
+        $response = $reader.ReadLineAsync()
+        if (!$response.Wait(30000)) { throw 'Controller timeout' }
+        if (!$response.Result) { throw 'Controller returned no data' }
+        return ($response.Result | ConvertFrom-Json)
+    } finally { $pipe.Dispose() }
+}
+try {
+    $process = Start-Process -FilePath $installerPath -ArgumentList '/S' -Wait -PassThru
+    if ($process.ExitCode -ne 0) { throw "Installer exit: $($process.ExitCode)" }
+    if (!(Test-Path -LiteralPath (Join-Path $installDir 'native\NEXUS-Desktop.exe'))) { throw 'Native EXE missing' }
+    $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if (!$service -or $service.State -ne 'Running') { throw 'Service not running' }
+    $servicePid = $service.ProcessId
+    $status = Invoke-Controller 'api/status' 'GET' $null
+    if ($status.status -ne 200 -or $status.body.platform -ne 'windows') { throw 'Invalid controller status' }
+    $testLink = 'vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls#CatalogSmoke'
+    $catalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$testLink;consent=$true}
+    if ($catalog.status -ne 200 -or $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources.Count -ne 1) { throw 'Catalog import failed' }
+    $catalogID = $catalog.body.sources[0].id
+    $tunCheck = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$catalogID;nodeID=$catalog.body.nodes[0].id;consent=$true}
+    if ($tunCheck.status -ne 200 -or !$tunCheck.body.valid -or $tunCheck.body.active) { throw "Packaged Mihomo TUN config validation failed: $($tunCheck.status)" }
+    Write-Host "PASS: packaged Mihomo parses generated TUN config without activating network"
+    if ($catalog.body.nodes[0].engine -ne "xray") { throw "VLESS auto engine mismatch" }
+    $auto = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate-auto';sourceID=$catalogID;nodeID=$catalog.body.nodes[0].id;consent=$true}
+    if ($auto.status -ne 200 -or $auto.body.engine -ne "xray" -or !$auto.body.valid -or $auto.body.active) { throw "Automatic Xray runtime configuration validation failed" }
+    foreach ($transport in @('xhttp','httpupgrade')) {
+        $transportLink = "vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls&type=$transport&path=%2Fvpn"
+        $added = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$transportLink;consent=$true}
+        if ($added.status -ne 200) { throw "Transport catalog import failed: $transport" }
+        $entry = @($added.body.sources | Where-Object { $_.id -ne $catalogID })
+        if ($entry.Count -ne 1) { throw 'Transport catalog source mismatch' }
+        $row = @($added.body.nodes | Where-Object { $_.sourceID -eq $entry[0].id })
+        if ($row.Count -ne 1) { throw 'Transport catalog node mismatch' }
+        $checked = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$entry[0].id;nodeID=$row[0].id;consent=$true}
+        if ($checked.status -ne 200 -or !$checked.body.valid -or $checked.body.active) { throw "Packaged engine rejected $transport" }
+        $xrayChecked = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate-xray';sourceID=$entry[0].id;nodeID=$row[0].id;consent=$true}
+        if ($xrayChecked.status -ne 200 -or !$xrayChecked.body.valid -or $xrayChecked.body.active -or $xrayChecked.body.engine -ne 'xray') { throw "Packaged Xray rejected $transport" }
+        Write-Host "PASS: packaged Xray parses native TUN for $transport (no activation)"
+        $deleted = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$entry[0].id;consent=$true}
+        if ($deleted.status -ne 200) { throw 'Transport fixture cleanup failed' }
+        Write-Host "PASS: packaged engine accepts $transport configuration (no network activation)"
+    }
+    $ssLink = 'ss://aes-256-gcm:test-password@example.com:8388#AutoMihomo'
+    $ss = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$ssLink;consent=$true}
+    if ($ss.status -ne 200) { throw 'Mihomo fixture import failed' }
+    $ssRow = @($ss.body.nodes | Where-Object { $_.protocol -eq 'ss' })
+    if ($ssRow.Count -ne 1 -or $ssRow[0].engine -ne 'mihomo') { throw 'SS auto engine mismatch' }
+    $ssCheck = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate-auto';sourceID=$ssRow[0].sourceID;nodeID=$ssRow[0].id;consent=$true}
+    if ($ssCheck.status -ne 200 -or $ssCheck.body.engine -ne 'mihomo' -or $ssCheck.body.active) { throw 'Automatic Mihomo runtime config validation failed' }
+    $ssRemoved = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$ssRow[0].sourceID;consent=$true}
+    if ($ssRemoved.status -ne 200) { throw 'Mihomo fixture cleanup failed' }
+    Write-Host 'PASS: automatic per-node Xray/Mihomo selection and installed runtime config validation'
+    $cryptKey = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='crypt-key';consent=$true}
+    if ($cryptKey.status -ne 200 -or $cryptKey.body.publicKey.Length -ne 43) { throw 'NEXUS Crypt public key failed' }
+    $cryptKeyAgain = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='crypt-key';consent=$true}
+    if ($cryptKeyAgain.body.publicKey -ne $cryptKey.body.publicKey) { throw 'NEXUS Crypt key changed' }
+    $cryptFixture = 'vless://12345678-1234-1234-1234-123456789abc@example.com:8443?security=tls#CryptSmoke'
+    $issuerDir = Join-Path $env:RUNNER_TEMP ('nexus-issuer-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $issuerDir | Out-Null
+    try {
+        $issuer = Join-Path $issuerDir 'issuer.exe'
+        go build -o $issuer ./cmd/nexus-crypt
+        if ($LASTEXITCODE -ne 0) { throw 'Issuer build failed' }
+        $inputFile = Join-Path $issuerDir 'input.txt'
+        $outputFile = Join-Path $issuerDir 'output.txt'
+        $errFile = Join-Path $issuerDir 'error.txt'
+        [IO.File]::WriteAllText($inputFile, $cryptFixture, (New-Object Text.UTF8Encoding($false)))
+        $issuerArgs = @('-recipient', $cryptKey.body.publicKey, '-days', '1')
+        $issueProcess = Start-Process -FilePath $issuer -ArgumentList $issuerArgs -RedirectStandardInput $inputFile -RedirectStandardOutput $outputFile -RedirectStandardError $errFile -Wait -PassThru
+        if ($issueProcess.ExitCode -ne 0) { throw 'NEXUS Crypt issuer rejected fixture' }
+        $token = [IO.File]::ReadAllText($outputFile).Trim()
+    } finally { Remove-Item -LiteralPath $issuerDir -Recurse -Force }
+    if ($token -notlike 'nexus://crypt1/*') { throw 'NEXUS Crypt issuance failed' }
+    $encrypted = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$token;consent=$true}
+    if ($encrypted.status -ne 200) { throw 'NEXUS Crypt import failed' }
+    $cryptSource = @($encrypted.body.sources | Where-Object {$_.label -eq 'NEXUS Crypt'})
+    if ($cryptSource.Count -ne 1) { throw 'NEXUS Crypt source missing' }
+    $cryptNode = @($encrypted.body.nodes | Where-Object {$_.sourceID -eq $cryptSource[0].id})
+    if ($cryptNode.Count -ne 1 -or $cryptNode[0].engine -ne 'xray') { throw 'NEXUS Crypt engine mismatch' }
+    $cryptRefreshed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$cryptSource[0].id;consent=$true}
+    if ($cryptRefreshed.status -ne 200) { throw 'NEXUS Crypt refresh failed' }
+    $cryptRemoved = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$cryptSource[0].id;consent=$true}
+    if ($cryptRemoved.status -ne 200) { throw 'NEXUS Crypt fixture cleanup failed' }
+    Write-Host 'PASS: NEXUS Crypt issue, DPAPI key, import, refresh and remove'
+    $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
+    if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
+    $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}
+    if ($updated.status -ne 200 -or $updated.body.sources.Count -ne 1 -or $updated.body.sources[0].id -ne $catalogID) { throw 'Catalog refresh failed' }
+    $removed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$catalogID;consent=$true}
+    if ($removed.status -ne 200 -or $removed.body.sources.Count -ne 0) { throw 'Catalog removal failed' }
+    Write-Host 'PASS: authenticated catalog persistence, refresh and removal'
+    $forbidden = Invoke-Controller 'api/bootstrap' 'GET' $null
+    if ($forbidden.status -ne 404) { throw 'Legacy bootstrap unexpectedly exposed' }
+    $guest = Invoke-Controller 'api/desktop-space' 'POST' @{action='state'}
+    if ($guest.status -ne 200 -or $guest.body.connected -ne $false) { throw 'Unexpected guest state' }
+    $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if ($service.ProcessId -ne $servicePid -or $service.State -ne 'Running') { throw 'Service did not survive client disconnect' }
+    $screens = Join-Path (Get-Location) 'native-screens'
+    New-Item -ItemType Directory -Path $screens -Force | Out-Null
+    $capture = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -ArgumentList @('--capture-ui',('"' + $screens + '"')) -PassThru
+    if (!$capture.WaitForExit(30000)) { $capture.Kill(); throw 'WPF capture timed out' }
+    if ($capture.ExitCode -ne 0) { throw 'WPF capture failed' }
+    foreach ($screen in @('vpn.png','space.png','settings.png','vpn-fit.png','space-fit.png','settings-fit.png')) {
+        if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing WPF screen $screen" }
+    }
+    $layoutFailures = @()
+    foreach ($page in @('vpn','space','settings')) {
+        $layoutPath = Join-Path $screens "$page-layout.json"
+        if (!(Test-Path -LiteralPath $layoutPath)) { throw "Missing layout report: $page" }
+        $layout = Get-Content -Raw -LiteralPath $layoutPath | ConvertFrom-Json
+        # Default state must fit the reference canvas. Expanded forms may scroll.
+        Write-Host "Layout ${page}: viewport $($layout.viewport), overflow $($layout.overflow) logical px"
+        if ($layout.overflow -gt 3) { $layoutFailures += "Reference layout overflow in ${page}: $($layout.overflow) logical px" }
+        foreach ($card in $layout.cards) {
+            if ($card.x -lt 0 -or $card.y -lt 0 -or ($card.x+$card.width) -gt 1536 -or ($card.y+$card.height) -gt 960) { $layoutFailures += "Off-canvas card in ${page}: $($card.name)" }
+            if ($card.y -lt ($layout.viewportTop - 1) -or ($card.y+$card.height) -gt ($layout.viewportBottom + 1)) { $layoutFailures += "Clipped viewport card in ${page}: $($card.name)" }
+        }
+    }
+    if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-design-fixture.png'))) { throw 'Missing populated list visual fixture' }
+    if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-import-fixture.png'))) { throw 'Missing expanded import visual fixture' }
+    if ($layoutFailures.Count -gt 0) { throw ($layoutFailures -join '; ') }
+    Write-Host 'PASS: default native layouts fit reference canvas'
+    $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru
+    try {
+        $deadline = (Get-Date).AddSeconds(25)
+        do {
+            Start-Sleep -Milliseconds 400
+            $gui.Refresh()
+            if ($gui.HasExited) { throw 'Native GUI exited during launch' }
+        } until ($gui.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
+        if ($gui.MainWindowHandle -eq 0) { throw 'Native GUI did not create a window' }
+        if (!$gui.CloseMainWindow()) { throw 'Native GUI did not accept close' }
+        if (!$gui.WaitForExit(10000)) { throw 'Native GUI failed to close' }
+    } finally { if (!$gui.HasExited) { $gui.Kill() } }
+    $afterGui = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if ($afterGui.ProcessId -ne $servicePid -or $afterGui.State -ne 'Running') { throw 'GUI exit stopped controller' }
+    Write-Host 'PASS: native GUI launch/close and controller survival'
+    # Disposable runner only. Arm through the installed service. Use a reserved
+    # address and stop the actual child before the connection could succeed.
+    $guard = Join-Path $installDir 'native\NexusWfpGuard.exe'
+    $ip = [Net.Dns]::GetHostAddresses('github.com') | Where-Object AddressFamily -eq InterNetwork | Select-Object -First 1
+    function Test-Probe {
+        $client = New-Object Net.Sockets.TcpClient
+        try { return $client.ConnectAsync($ip,443).Wait(2000) -and $client.Connected }
+        catch { return $false } finally { $client.Dispose() }
+    }
+    if (!(Test-Probe)) { throw 'TCP control unavailable before arming' }
+    $link = 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=tls#GuardSmoke'
+    $imported = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$link;consent=$true}
+    $row = @($imported.body.nodes | Where-Object label -like 'GuardSmoke*192.0.2.1:443')
+    if ($row.Count -ne 1) { throw 'Protected test node missing' }
+    # Independent emergency cleanup if the worker loses contact with Actions.
+    $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 150; & '$guard' clear`"" -PassThru
+    try {
+        function Start-GuardedAttempt {
+            Start-Job -ArgumentList ((Get-Item Function:\Invoke-Controller).Definition),$row[0].sourceID,$row[0].id -ScriptBlock {
+                param($definition,$source,$node)
+                Set-Item Function:\Invoke-Controller ([scriptblock]::Create($definition))
+                Invoke-Controller 'api/vpn-tun' 'POST' @{action='connect-protected';sourceID=$source;nodeID=$node;consent=$true}
+            }
+        }
+        function Wait-GuardedCore([string[]]$expectedCounts) {
+            $deadline = (Get-Date).AddSeconds(24)
+            do {
+                $count = & $guard status
+                $engine = Get-Process -Name xray -ErrorAction SilentlyContinue | Where-Object Path -eq (Join-Path $installDir 'native\xray.exe')
+                if ($engine -and $count -in $expectedCounts) { break }
+                Start-Sleep -Milliseconds 100
+            } until ((Get-Date) -gt $deadline)
+            if (!$engine -or $count -notin $expectedCounts) { throw 'Service failed to pre-arm and launch verified Xray' }
+            return $engine
+        }
+        $request = Start-GuardedAttempt
+        $engine = Wait-GuardedCore @('5','7')
+        $engine | Stop-Process -Force
+        Wait-Job $request -Timeout 18 | Out-Null
+        if ((Test-Probe) -or (& $guard status) -notin @('5','7')) { throw 'Guard lost after engine exit' }
+        $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
+        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Owner release after core exit failed' }
+
+        # This time the controller dies with a live core and both LUID permits.
+        $request = Start-GuardedAttempt
+        $engine = Wait-GuardedCore @('7')
+        $childId = $engine.Id
+        Stop-Process -Id $servicePid -Force
+        $deadline = (Get-Date).AddSeconds(45)
+        do {
+            if (Test-Probe) { throw 'Direct TCP reached its destination during SCM recovery' }
+            Start-Sleep -Milliseconds 250
+            $restarted = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+        } until (($restarted.State -eq 'Running' -and $restarted.ProcessId -ne $servicePid) -or (Get-Date) -gt $deadline)
+        if ($restarted.State -ne 'Running' -or !$restarted.ProcessId -or $restarted.ProcessId -eq $servicePid) { throw 'SCM recovery failed' }
+        $state = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
+        if ($state.status -ne 200 -or !$state.body.recoveryPending -or $state.body.active) { throw 'Protected recovery journal missing after service crash' }
+        if (Get-Process -Id $childId -ErrorAction SilentlyContinue) { throw 'Orphaned core after service exit' }
+        if ((Test-Probe) -or (& $guard status) -ne '5') { throw 'Invalid protected policy after service recovery' }
+        $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
+        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Intentional disconnect failed to restore TCP' }
+        Write-Host 'PASS: SCM recovered with live child terminated, LUID permits revoked and direct TCP blocked until owner release'
+        # Reproduce persistent WFP objects left without their owner journal.
+        Stop-Service -Name $serviceName -ErrorAction Stop
+        & $guard arm (Join-Path $installDir 'native\xray.exe') '192.0.2.1' 443 tcp
+        if ($LASTEXITCODE -ne 0) { throw 'Orphan policy fixture failed' }
+        Start-Service -Name $serviceName -ErrorAction Stop
+        $state = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
+        if ($state.status -ne 200 -or !$state.body.recoveryPending) { throw 'Missing owner journal was treated as clean' }
+        $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
+        if ($off.status -ne 409 -or (& $guard status) -ne '5' -or (Test-Probe)) { throw 'Ownerless WFP rules were released' }
+        & $guard clear
+        if ($LASTEXITCODE -ne 0) { throw 'Administrative release failed' }
+        $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
+        if ($off.status -ne 200 -or $off.body.recoveryPending -or !(Test-Probe)) { throw 'Recovery after administrative release failed' }
+        Write-Host 'PASS: ownerless WFP policy retained until administrative recovery'
+    } finally {
+        & $guard clear
+        if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
+    }
+    Write-Host 'PASS: installer, SCM, IPC, GUI lifecycle and service crash recovery'
+} finally {
+    $uninstaller = Join-Path $installDir 'Uninstall.exe'
+    if (Test-Path -LiteralPath $uninstaller) {
+        $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Uninstaller exit: $($process.ExitCode)" }
+    }
+    if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Service still registered after uninstall' }
+}

@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"nexus-connect/internal/vpnhub"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +55,8 @@ func desktopNode(line string) (map[string]any, error) {
 	if e != nil || u.User == nil || u.User.Username() == "" || u.Hostname() == "" || (u.Scheme != "vless" && u.Scheme != "trojan") {
 		return nil, unavailable
 	}
-	q := u.Query()
+	q, e := url.ParseQuery(u.RawQuery)
+	if e != nil {return nil, unavailable}
 	port, e := strconv.Atoi(u.Port())
 	if e != nil || port < 1 || port > 65535 {
 		return nil, unavailable
@@ -65,15 +65,34 @@ func desktopNode(line string) (map[string]any, error) {
 	if transport == "" {
 		transport = "tcp"
 	}
-	if transport != "tcp" && transport != "ws" && transport != "grpc" {
+	if transport == "raw" { transport = "tcp" }
+	if transport == "splithttp" { transport = "xhttp" }
+	if transport != "tcp" && transport != "ws" && transport != "grpc" && transport != "xhttp" && transport != "httpupgrade" {
 		return nil, unavailable
 	}
+	// Do not silently ignore options that affect the new transport's semantics.
+	if transport == "xhttp" || transport == "httpupgrade" {
+		for k, values := range q {
+			if len(values)!=1 { return nil, unavailable }
+			switch k {
+			case "type","security","sni","fp","pcs","pbk","sid","flow","alpn","host","path","mode","encryption","udp":
+			default: return nil, errors.New("Неподдерживаемый параметр транспорта XHTTP/HTTPUpgrade")
+			}
+		}
+		if q.Get("encryption")!="" && q.Get("encryption")!="none" { return nil, unavailable }
+		if transport=="httpupgrade" && q.Get("mode")!="" { return nil, unavailable }
+	}
+	if transport=="xhttp" && u.Scheme!="vless" { return nil, unavailable }
 	security := q.Get("security")
 	if security != "tls" && !(u.Scheme == "trojan" && security == "") && !(security == "reality" && u.Scheme == "vless") {
 		return nil, unavailable
 	}
 	n := map[string]any{"name": "Nexus tunnel", "type": u.Scheme, "server": u.Hostname(), "port": port, "network": transport, "tls": true, "skip-cert-verify": false}
-	if u.Scheme == "trojan" {
+	if udp:=q.Get("udp");udp!=""{
+  if udp!="true"&&udp!="false"{return nil,unavailable}
+  n["udp"]=udp=="true"
+ }
+ if u.Scheme == "trojan" {
 		n["password"] = u.User.Username()
 		if q.Get("sni") != "" {
 			n["sni"] = q.Get("sni")
@@ -87,7 +106,13 @@ func desktopNode(line string) (map[string]any, error) {
 			n["flow"] = flow
 		}
 	}
-	if fp := q.Get("fp"); fp != "" {
+	if pins, present := q["pcs"]; present {
+        if len(pins)!=1 || security=="reality" {return nil,unavailable}
+        raw,err:=hex.DecodeString(strings.ReplaceAll(pins[0],":",""))
+        if err!=nil || len(raw)!=sha256.Size {return nil, errors.New("Требуется один отпечаток SHA-256 сертификата VPN-узла")}
+        n["fingerprint"]=hex.EncodeToString(raw)
+    }
+    if fp := q.Get("fp"); fp != "" {
 		n["client-fingerprint"] = fp
 	}
 	if security == "reality" {
@@ -110,6 +135,22 @@ func desktopNode(line string) (map[string]any, error) {
 	}
 	if transport == "ws" {
 		n["ws-opts"] = map[string]any{"path": q.Get("path"), "headers": map[string]string{"Host": q.Get("host")}}
+	}
+	if transport=="xhttp" {
+		mode:=q.Get("mode")
+		switch mode {case "", "auto","stream-one","stream-up","packet-up": default:return nil, unavailable}
+		opts:=map[string]any{}
+		if v:=q.Get("path");v!=""{opts["path"]=v}
+		if v:=q.Get("host");v!=""{opts["host"]=v}
+		if mode!=""{opts["mode"]=mode}
+		n["xhttp-opts"]=opts
+	}
+	if transport=="httpupgrade" {
+		n["network"]="ws"
+		opts:=map[string]any{"v2ray-http-upgrade":true}
+		if v:=q.Get("path");v!=""{opts["path"]=v}
+		if v:=q.Get("host");v!=""{opts["headers"]=map[string]string{"Host":v}}
+		n["ws-opts"]=opts
 	}
 	return n, nil
 }
@@ -172,6 +213,7 @@ func launchDesktop(ctx context.Context, root, image string, node map[string]any,
 		return err
 	}
 	setup := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", bootstrap)
+	if controllerServiceMode { setup.Args = append(setup.Args, "-Headless") }
 	setup.Env = append(os.Environ(), "NEXUS_VM_ROOT="+root, "NEXUS_BASE_IMAGE="+image, "NEXUS_SETUP_ISO="+iso)
 	if output, e := setup.CombinedOutput(); e != nil {
 		return fmt.Errorf("Hyper-V: %s", strings.TrimSpace(string(output)))
@@ -272,7 +314,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Link, Image, Action, NodeID, PreviousID, Backup string
-		LockExit, Consent, Remember                     bool
+		LockExit, Consent, Remember, DeviceID           bool
 	}
 	if e := decode(w, r, &body); e != nil {
 		fail(w, 400, e)
@@ -280,6 +322,18 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	}
 	if runtime.GOOS != "windows" {
 		fail(w, 400, errors.New("Постоянное пространство требует Windows с Hyper-V"))
+		return
+	}
+	if body.Action == "enable-hyperv" {
+		if !controllerServiceMode || !body.Consent { fail(w, 403, errors.New("Подтвердите установку Hyper-V в NEXUS")); return }
+		if !desktopLock.TryLock() { fail(w, 409, errors.New("Операция уже выполняется")); return }
+		defer desktopLock.Unlock()
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+		defer cancel()
+		shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All -NoRestart | Out-Null")
+		if err := cmd.Run(); err != nil { fail(w, 500, errors.New("Hyper-V не включён. Проверьте редакцию Windows, виртуализацию и компоненты ОС.")); return }
+		send(w, 200, map[string]string{"message":"Компоненты Hyper-V включены. Может потребоваться перезагрузка."})
 		return
 	}
 	if body.Action == "preflight" || body.Action == "pick-image" {
@@ -313,6 +367,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer desktopLock.Unlock()
+	if body.Action=="open" && tunOccupied(){fail(w,409,errors.New("Сначала отключите системный TUN"));return}
 	vmRoot := filepath.Join(a.service.Root, "desktop-vm")
 	exitPin := filepath.Join(vmRoot, "exit-ip")
 	if body.Action == "state" {
@@ -406,53 +461,16 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		body.Link = string(plain)
 		clear(plain)
 	}
-	normalized, errNormalize := vpnhub.NormalizeImport(body.Link)
-	if errNormalize != nil {
-		fail(w, 400, errNormalize)
+	normalized, nodes, choices, _, err := loadNodeCatalog(r.Context(), a.service.Root, body.Link, body.DeviceID)
+	if err != nil {
+		fail(w, 400, err)
 		return
 	}
 	body.Link = normalized
-	if vpnhub.IsHappEncrypted(body.Link) {
-		fail(w, 400, vpnhub.ErrEncryptedHapp)
-		return
-	}
-	lines := []string{body.Link}
-	if strings.HasPrefix(body.Link, "https://") {
-		var e error
-		lines, e = vpnhub.SubscriptionNodes(r.Context(), body.Link)
-		if e != nil {
-			fail(w, 400, e)
-			return
-		}
-	}
 	pinPath := filepath.Join(a.service.Root, "ai-node.id")
 	saved, err := os.ReadFile(pinPath)
 	if err != nil && !os.IsNotExist(err) {
 		fail(w, 500, err)
-		return
-	}
-	nodes := make(map[string]map[string]any)
-	choices := []map[string]string{}
-	for _, line := range lines {
-		n, e := desktopNode(line)
-		if e != nil {
-			continue
-		}
-		raw, _ := json.Marshal(n)
-		id := fmt.Sprintf("%x", sha256.Sum256(raw))
-		if nodes[id] != nil {
-			continue
-		}
-		nodes[id] = n
-		u, _ := url.Parse(line)
-		label := fmt.Sprintf("%s:%d", n["server"], n["port"])
-		if u != nil && u.Fragment != "" {
-			label = u.Fragment + " · " + label
-		}
-		choices = append(choices, map[string]string{"id": id, "label": label})
-	}
-	if len(nodes) == 0 {
-		fail(w, 400, errors.New("Нет поддерживаемых узлов"))
 		return
 	}
 	if body.Action == "nodes" {
@@ -523,7 +541,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, err)
 		return
 	}
-	send(w, 200, map[string]string{"message": "Окно Hyper-V открыто, локальный шлюз принимает соединения. Доступ к сервисам проверяется внутри гостя."})
+	send(w, 200, map[string]string{"message": "Виртуальная машина запущена, локальный шлюз принимает соединения. Доступ к сервисам проверяется внутри гостя."})
 }
 
 func writeSubscription(path string, data []byte) error {

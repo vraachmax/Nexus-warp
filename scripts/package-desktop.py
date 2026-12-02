@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "release"
 OUT.mkdir(exist_ok=True)
 CORE_TAG = "v1.19.34"
+XRAY_TAG = "v26.10.31"
+XRAY_ZIP_SHA = "2e04a9995a6f2ad1b28c0bb25c708ecb2695e43a1c9c7889c4b6ac2b48cf7a6a"
 WEBVIEW_VERSION = "1.0.2903.40"
 
 
@@ -57,7 +59,14 @@ with tempfile.TemporaryDirectory() as temp:
     work = Path(temp)
     stage = work / "bundle"
     stage.mkdir()
-    subprocess.run(["go", "build", "-trimpath", "-ldflags=-s -w -H windowsgui",
+    xray = work / "xray.zip"
+    download(f"https://github.com/XTLS/Xray-core/releases/download/{XRAY_TAG}/Xray-windows-64.zip", xray, XRAY_ZIP_SHA)
+    with ZipFile(xray) as z:
+        (stage / "xray.exe").write_bytes(z.read("xray.exe"))
+        (stage / "wintun.dll").write_bytes(z.read("wintun.dll"))
+    xray_hash = hashlib.sha256((stage / "xray.exe").read_bytes()).hexdigest()
+    wintun_hash = hashlib.sha256((stage / "wintun.dll").read_bytes()).hexdigest()
+    subprocess.run(["go", "build", "-trimpath", f"-ldflags=-s -w -H windowsgui -X main.xrayCoreHash={xray_hash} -X main.xrayWintunHash={wintun_hash}",
                     "-o", str(stage / "NEXUS-Connect.exe"), "."], cwd=ROOT,
                    env={**os.environ, "CGO_ENABLED":"0", "GOOS":"windows", "GOARCH":"amd64"}, check=True)
     core = work / "core.zip"
@@ -71,6 +80,13 @@ with tempfile.TemporaryDirectory() as temp:
     write_iso(stage, sdk)
     licenses = stage / "licenses"
     licenses.mkdir()
+    with ZipFile(xray) as z:
+        for name in z.namelist():
+            if Path(name).name.lower() in ("license", "license.txt", "license-wintun", "readme.md", "readme.txt") and not name.endswith("/"):
+                (licenses / ("xray-" + Path(name).name)).write_bytes(z.read(name))
+    (licenses / "Xray-SOURCE.txt").write_text(f"Unmodified Xray-core {XRAY_TAG} (MPL-2.0). Source: https://github.com/XTLS/Xray-core/tree/{XRAY_TAG}\n", encoding="utf-8")
+    if not any(p.name.lower().startswith("xray-license") for p in licenses.iterdir()):
+        urllib.request.urlretrieve(f"https://raw.githubusercontent.com/XTLS/Xray-core/{XRAY_TAG}/LICENSE", licenses / "xray-LICENSE")
     src = licenses / "mihomo-source.zip"
     urllib.request.urlretrieve(f"https://codeload.github.com/MetaCubeX/mihomo/zip/refs/tags/{CORE_TAG}", src)
     with ZipFile(src) as z:

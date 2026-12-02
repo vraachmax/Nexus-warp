@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, feature/native-windows-client-v2]
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,8 +15,43 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Verify frozen native design
+        shell: pwsh
+        run: python scripts/tests/check-native-design.py
+      - name: Compile native WPF client
+        run: dotnet build native/Nexus.Desktop.csproj -c Release
       - name: Test Windows credential storage and controller
-        run: go test -v .
+        run: go test -v . ./internal/vpnhub ./internal/nexuscrypt
+      - name: Build and test independent persistent WFP fixture
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found' }
+          $vc = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $out = Join-Path $env:RUNNER_TEMP 'nexus-wfp-fixture.exe'
+          $command = 'call "' + $vc + '" >nul && cl /nologo /EHsc /W4 /std:c++17 /Fe:"' + $out + '" scripts\\tests\\wfp-persistence.cpp fwpuclnt.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw 'WFP fixture compile failed' }
+          python scripts/tests/wfp-persistence.py $out
+          if ($LASTEXITCODE -ne 0) { throw 'WFP fixture failed' }
+          $out = Join-Path $env:RUNNER_TEMP 'nexus-wfp-policy.exe'
+          $command = 'call "' + $vc + '" >nul && cl /nologo /EHsc /W4 /std:c++17 /Fe:"' + $out + '" native\\wfp-guard\\policy.cpp fwpuclnt.lib ws2_32.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw 'WFP policy compile failed' }
+          python scripts/tests/wfp-policy.py $out
+          if ($LASTEXITCODE -ne 0) { throw 'WFP exact exception fixture failed' }
+          $command = 'call "' + $vc + '" >nul && cl /nologo /EHsc /MT /W4 /std:c++17 /DNEXUS_GUARD /Fe:NexusWfpGuard.exe native\wfp-guard\policy.cpp fwpuclnt.lib ws2_32.lib iphlpapi.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw 'WFP service helper compile failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-wfp-guard
+          path: NexusWfpGuard.exe
+          if-no-files-found: error
       - name: Validate guest scripts, Windows preflight and account scope
         shell: powershell
         run: |
@@ -47,6 +82,7 @@ jobs:
           python -m pip install pycdlib==1.15.0
           & .\scripts\tests\hyperv-workspace.ps1
   package:
+    needs: windows
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,9 +92,158 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-wfp-guard
+          path: guard-build
       - name: Build verified guest ISO, portable ZIP and installer
         run: |
           python -m pip install pycdlib==1.15.0
           sudo apt-get update -qq
           sudo apt-get install -y nsis
           bash scripts/build-desktop-installer.sh
+          bash scripts/build-native-installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: |
+            release/NEXUS-Native-Windows-x64.zip
+            release/NEXUS-Native-Setup-x64.exe
+            release/NEXUS-Native-Windows-x64.sha256
+          if-no-files-found: error
+  native-installer-smoke:
+    runs-on: windows-latest
+    needs: [windows, package]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: native-artifact
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install native app, verify SCM and IPC, uninstall
+        shell: powershell
+        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe
+      - name: Exercise packaged Xray and Mihomo TUN on an isolated fixture route
+        shell: pwsh
+        run: |
+          $env:NEXUS_SPLIT_FIXTURE_DIR = Join-Path $env:RUNNER_TEMP 'split-policy'
+          New-Item -ItemType Directory -Path $env:NEXUS_SPLIT_FIXTURE_DIR | Out-Null
+          go test -count=1 -run '^TestDesktopSplitPolicy$' .
+          if ($LASTEXITCODE -ne 0) { throw 'Split routing configuration failed' }
+          Expand-Archive native-artifact/NEXUS-Native-Windows-x64.zip -DestinationPath "$env:RUNNER_TEMP/nexus-xray-fixture" -Force
+          python scripts/tests/xray-tun-live.py "$env:RUNNER_TEMP/nexus-xray-fixture/native/xray.exe"
+          if ($LASTEXITCODE -ne 0) { throw "Graceful fixture failed" }
+          python scripts/tests/xray-tun-live.py "$env:RUNNER_TEMP/nexus-xray-fixture/native/xray.exe" --crash
+          if ($LASTEXITCODE -ne 0) { throw "Crash fixture failed" }
+          python scripts/tests/xray-tun-live.py "$env:RUNNER_TEMP/nexus-xray-fixture/native/mihomo.exe" --crash
+          if ($LASTEXITCODE -ne 0) { throw "Mihomo packet or cleanup check failed" }
+      - name: Verify protected system TUN through local Trojan and Hysteria2 peers
+        shell: pwsh
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'nexus-xray-fixture/native'
+          $guard = Join-Path $bin 'NexusWfpGuard.exe'
+          if ((& $guard status) -ne '0') { throw 'Unexpected pre-existing guard' }
+          $exe = Join-Path $bin 'protected.test.exe'
+          $core = (Get-FileHash "$bin/xray.exe").Hash.ToLowerInvariant()
+          $dll = (Get-FileHash "$bin/wintun.dll").Hash.ToLowerInvariant()
+          go test -c -ldflags "-X nexus-connect.xrayCoreHash=$core -X nexus-connect.xrayWintunHash=$dll" -o $exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Protected lifecycle test build failed' }
+          $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 290; & '$guard' clear`"" -PassThru
+          try {
+            # Limit diagnostic output to WFP drops for the reserved test destination.
+            auditpol /set /subcategory:"Filtering Platform Connection" /failure:enable
+            auditpol /set /subcategory:"Filtering Platform Packet Drop" /failure:enable
+            $started = Get-Date
+            $env:NEXUS_GUARD_LIVE = '1'
+            $uplink = (Find-NetRoute -RemoteIPAddress '192.0.2.1' | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' })
+            $mac = (Get-NetAdapter -InterfaceIndex $uplink.InterfaceIndex).MacAddress
+            $etl = Join-Path $env:RUNNER_TEMP 'protected-dns.etl'
+            $pcap = Join-Path $env:RUNNER_TEMP 'protected-dns.pcapng'
+            pktmon filter add NexusDNS -m $mac -p 53
+            if ($LASTEXITCODE) { throw 'Packet monitor filter failed' }
+            pktmon start --capture --comp nics --pkt-size 256 --file-name $etl
+            if ($LASTEXITCODE) { throw 'Packet monitor start failed' }
+            try {
+              & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=270s'
+              $testExit = $LASTEXITCODE
+            } finally {
+              pktmon stop
+              if ($LASTEXITCODE) { throw 'Packet monitor stop failed' }
+            }
+            if ($testExit -ne 0) {
+              Get-WinEvent -FilterHashtable @{LogName='Security'; Id=5152,5157; StartTime=$started} -ErrorAction SilentlyContinue | ForEach-Object {
+                $values=@{}
+                ([xml]$_.ToXml()).Event.EventData.Data | ForEach-Object { $values[$_.Name]=$_.'#text' }
+                if (($values.SourceAddress -eq '192.0.2.17' -or $values.DestAddress -eq '192.0.2.17') -and $values.Protocol -eq '17') {
+                  Write-Host "UDP fixture WFP drop: event=$($_.Id) src=$($values.SourceAddress):$($values.SourcePort) dst=$($values.DestAddress):$($values.DestPort) layer=$($values.LayerName) filter=$($values.FilterRTID)"
+                }
+              }
+              throw 'Protected lifecycle test failed'
+            }
+            pktmon etl2pcap $etl --out $pcap
+            if ($LASTEXITCODE) { throw 'Packet monitor conversion failed' }
+            python scripts/tests/check-guard-capture.py $pcap $mac $uplink.IPAddress
+            if ($LASTEXITCODE) { throw 'Physical DNS capture failed' }
+          } finally {
+            & $guard clear
+            if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-Actual-WPF-Screens
+          path: |
+            native-screens/*.png
+            native-screens/*-layout.json
+          if-no-files-found: error
+  authenticode-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    needs: [package]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: native-artifact
+      - name: Install NSIS if needed
+        shell: powershell
+        run: |
+          $x86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+          if (!(Test-Path "$x86\NSIS\makensis.exe")) {
+            choco install nsis --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'NSIS install failed' }
+          }
+      - name: Verify Authenticode with disposable test certificate
+        timeout-minutes: 10
+        shell: powershell -NoLogo -NoProfile -NonInteractive -Command ". '{0}'"
+        run: .\scripts\tests\authenticode-smoke.ps1 -PortableZip .\native-artifact\NEXUS-Native-Windows-x64.zip
+  publish-native-preview:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/native-windows-client-v2'
+    needs: [windows, package, native-installer-smoke, authenticode-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: binaries
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Actual-WPF-Screens
+          path: screens
+      - name: Publish tested native preview as a public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="native-preview-${GITHUB_SHA:0:12}"
+          (cd binaries && sha256sum -c NEXUS-Native-Windows-x64.sha256)
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "NEXUS Native 0.6 • $tag" --notes "Windows x64 unsigned preview. Installer and controller smoke checks passed. Windows CI verified protected Xray/Mihomo IPv4/IPv6 HTTPS and UDP on controlled peers, physical-interface IPv4 DNS probes, and crash recovery. The default UI uses ordinary VPN. Protected mode remains experimental through controller IPC. Physical sleep, reboot, uplink switching and real-provider acceptance remain open. AI isolation is not release-ready." binaries/NEXUS-Native-Setup-x64.exe binaries/NEXUS-Native-Windows-x64.zip binaries/NEXUS-Native-Windows-x64.sha256 screens/vpn.png screens/space.png screens/settings.png screens/vpn-fit.png screens/space-fit.png screens/settings-fit.png screens/vpn-design-fixture.png screens/vpn-import-fixture.png

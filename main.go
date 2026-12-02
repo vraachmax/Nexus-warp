@@ -43,7 +43,14 @@ func main() {
 	data := flag.String("data-dir", filepath.Join(root, "nexus-connect"), "directory for private WireGuard configs")
 	listen := flag.String("listen", "127.0.0.1:8765", "local dashboard address (loopback only)")
 	openBrowser := flag.Bool("open-browser", true, "open the application window (Windows) or browser")
+	serviceAction := flag.String("service-action", "", "Windows controller service: run, install, stop, remove")
+	signalChild := flag.Int("signal-xray-child",0,"internal console signal helper")
 	flag.Parse()
+	if *signalChild != 0 { if signalXrayConsole(*signalChild)!=nil{os.Exit(2)};return }
+	if *serviceAction != "" {
+		if err := windowsServiceAction(*serviceAction); err != nil { log.Fatal(err) }
+		return
+	}
 	host, port, err := net.SplitHostPort(*listen)
 	if err != nil || host != "127.0.0.1" {
 		log.Fatal("панель должна слушать только 127.0.0.1:PORT")
@@ -256,6 +263,7 @@ func (a *api) toggle(w http.ResponseWriter, r *http.Request, on bool) {
 	}
 	var err error
 	if on {
+		if tunOccupied(){fail(w,409,errors.New("Сначала отключите системный TUN"));return}
 		err = a.service.Connect(body.Name)
 	} else {
 		err = a.service.Disconnect(body.Name)
@@ -308,6 +316,7 @@ func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Link    string `json:"link"`
 		Consent bool   `json:"consent"`
+		DeviceID bool `json:"deviceID"`
 	}
 	if err := decode(w, r, &body); err != nil {
 		fail(w, 400, errors.New("неверный запрос"))
@@ -317,10 +326,19 @@ func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("подтвердите запрос к провайдеру подписки"))
 		return
 	}
-	counts, err := vpnhub.FetchPreview(r.Context(), body.Link)
+	ctx := r.Context()
+	if body.DeviceID {
+		normalized, err := vpnhub.NormalizeImport(body.Link)
+		if err != nil { fail(w, 400, err); return }
+		if strings.HasPrefix(normalized, "https://") {
+			ctx, err = vpnhub.WithDeviceRegistration(ctx, a.service.Root, normalized)
+			if err != nil { fail(w, 400, err); return }
+		}
+	}
+	preview, err := vpnhub.FetchDetails(ctx, body.Link)
 	if err != nil {
 		fail(w, 400, err)
 		return
 	}
-	send(w, 200, map[string]any{"protocols": counts, "connected": false})
+	send(w, 200, map[string]any{"protocols": preview.Protocols, "format": preview.Format, "skipped": preview.Skipped, "userinfo": preview.UserInfo, "updateInterval": preview.UpdateInterval, "connected": false})
 }

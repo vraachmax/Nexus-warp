@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "approved_design": {
+    "vpn": {
+      "file": "vpn.png",
+      "sha256": "80ba7df942eb8b5c70e692496c2b482834cb914c095644d90051cae3db412b09",
+      "width": 1586,
+      "height": 992
+    },
+    "space": {
+      "file": "space.png",
+      "sha256": "b96c322b28d4be1df7427490c57878c0dcd9a5e3c1e95f9e3e417db28ec00b37",
+      "width": 1586,
+      "height": 992
+    },
+    "settings": {
+      "file": "settings.png",
+      "sha256": "8fa6590b3fbf3edd44f71983fab995c6eb6efdc6fc66935e4e6b23ea4495ee5d",
+      "width": 1586,
+      "height": 992
+    },
+    "logo": {
+      "file": "logo.png",
+      "sha256": "00efb62f679cfb631a3afc722733bdf53eede3f2f35942bb9d7300c92ab63082",
+      "width": 2172,
+      "height": 724
+    }
+  },
+  "implementation_baseline": "f472f705b8289b213c642d6853ee2e2d22f75707",
+  "release": "native-preview-f472f705b828",
+  "locked_xaml_git_blobs": {
+    "native/App.xaml": "a7d4f1bccb5b7efea9c4923acc32bbf6b06feeb3",
+    "native/MainWindow.xaml": "7ac42e287c5f447e8889bc4c4a5204d1dbc0c93b"
+  },
+  "authorized_correction": {
+    "date": "2026-11-30",
+    "scope": "settings icon, circular power, subscription field and arrows, window glyphs",
+    "parent": "bc4ae88e0e122c71331070654276ccb07ebc4580"
+  },
+  "functional_text_update": {
+    "date": "2026-11-30",
+    "scope": "replace obsolete TUN unavailable text only; no style or geometry changes",
+    "parent": "b0de3905784f1ca78775a5bd699a4d9e86839250"
+  }
+}

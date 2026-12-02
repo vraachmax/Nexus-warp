@@ -2,6 +2,7 @@ package vpnhub
 
 import (
 	"net/url"
+	"nexus-connect/internal/nexuscrypt"
 	"strings"
 	"unicode"
 )
@@ -39,6 +40,7 @@ func NormalizeImport(input string) (string, error) {
 	}) >= 0 {
 		return "", ErrInvalidLink
 	}
+	if nexuscrypt.IsLink(s) { return s, nil }
 	if IsHappEncrypted(s) {
 		return s, nil
 	}
