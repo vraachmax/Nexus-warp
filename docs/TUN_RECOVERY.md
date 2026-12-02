@@ -25,3 +25,37 @@ Every ten seconds the controller checks the adapter and the selected Windows rou
 The Windows integration test covers ordinary core termination and an IPv4 route conflict injected on a disposable runner. It checks TCP and UDP DNS sockets bound to the physical IPv4 interface. A lack of DNS replies on these sockets measures application-visible connectivity. Establishing that no DNS queries leave a physical adapter also requires an independent packet capture.
 
 If the controller cannot read an owner journal, it checks the persistent NEXUS WFP objects before accepting a new connection. Surviving filters trigger revocation of interface permits and block new connections. A regular disconnect cannot release an ownerless policy. For a missing journal, administrative cleanup followed by a disconnect retries the check. A damaged journal still requires investigation.
+
+### Opt-in IPv6 DNS egress test
+
+The hosted Windows workflow exercises IPv4 DNS and IPv6 tunnel payloads. Direct IPv6 DNS needs a separate reachable peer and is **pending live validation**. Use an elevated disposable Windows x64 VM and a second host on an isolated dual-stack test network. Assign the peer an IPv6 ULA (for example `fd42:4e58:1::53`) and allow TCP and UDP port 53 from the Windows VM. Keep ordinary IPv4 routing available for the existing route-monitor fixture. The test only sends DNS queries to the configured ULA. Its local Trojan/Hysteria2 peers and HTTPS origin are created by the test.
+
+Run the fixture on the second host with permission to bind port 53.
+
+```sh
+python3 scripts/tests/guard-dns6-peer.py fd42:4e58:1::53
+```
+
+On Windows use PowerShell in the repository. Set `$bin` to the absolute path of the extracted preview's `native` directory. It must contain the packaged Xray, Mihomo, Wintun and NexusWfpGuard binaries. Use a disposable VM with console access. The timer only clears NEXUS-owned filters on that VM if the suite is interrupted.
+
+```powershell
+$guard = Join-Path $bin 'NexusWfpGuard.exe'
+if ((& $guard status) -ne '0') { throw 'Expected a clean test VM' }
+$exe = Join-Path $bin 'protected-ipv6.test.exe'
+$core = (Get-FileHash (Join-Path $bin 'xray.exe')).Hash.ToLowerInvariant()
+$dll = (Get-FileHash (Join-Path $bin 'wintun.dll')).Hash.ToLowerInvariant()
+go test -c -ldflags "-X nexus-connect.xrayCoreHash=$core -X nexus-connect.xrayWintunHash=$dll" -o $exe .
+if ($LASTEXITCODE) { throw 'Test build failed' }
+$env:NEXUS_GUARD_LIVE = '1'
+$env:NEXUS_GUARD_DNS6_PEER = 'fd42:4e58:1::53'
+$rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 380; & '$guard' clear`"" -PassThru
+try {
+    & $exe '-test.v' '-test.run=^TestProtectedIPv6DNS$' '-test.timeout=350s'
+    if ($LASTEXITCODE) { throw 'IPv6 DNS test failed' }
+} finally {
+    & $guard clear
+    if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
+}
+```
+
+Both engines use new sockets and sockets opened before protection. The test pins each socket to the outgoing IPv6 interface with Winsock `IPV6_UNICAST_IF` and verifies replies before arming and after owner release. It expects no answers while protected, after forced core exit and after the route monitor stops the core. The route-loss case changes only the existing IPv4 monitor probe route. On the external fixture, `before` and `after` queries must appear for both transports in each scenario. Any `active` or `stopped` query in the fixture log indicates outbound DNS and fails acceptance, even if Windows received no reply.

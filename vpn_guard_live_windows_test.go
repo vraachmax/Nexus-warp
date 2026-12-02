@@ -34,11 +34,24 @@ func TestProtectedRoundTrip(t *testing.T) {
 		t.Skip("requires disposable Windows runner")
 	}
 	for _, engine := range []string{"xray", "mihomo"} {
-		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine, false) })
+		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine, false, "") })
 	}
-	t.Run("route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, "xray", true) })
+	t.Run("route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, "xray", true, "") })
 }
-func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
+func TestProtectedIPv6DNS(t *testing.T) {
+	peer := os.Getenv("NEXUS_GUARD_DNS6_PEER")
+	if peer == "" {
+		t.Skip("requires a separate controlled dual-stack lab with an IPv6 DNS peer")
+	}
+	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
+		t.Fatal("set NEXUS_GUARD_LIVE=1 only on a disposable Windows VM")
+	}
+	for _, engine := range []string{"xray", "mihomo"} {
+		t.Run(engine+"/core-crash", func(t *testing.T) { checkProtectedRoundTrip(t, engine, false, peer) })
+		t.Run(engine+"/route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, engine, true, peer) })
+	}
+}
+func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, ipv6Peer string) {
 	core, err := verifiedXrayCore()
 	if err != nil {
 		t.Fatal(err)
@@ -215,12 +228,21 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dnsServer := guardResolver(t, endpoint)
 	scenario := engine
 	if routeLoss {
 		scenario = "route-loss"
 	}
-	physicalDNS := openGuardDNS(t, dnsServer, endpoint, scenario+"-before")
+	var uplink guardDNSUplink
+	if ipv6Peer != "" {
+		uplink = guardIPv6Uplink(t, ipv6Peer)
+		scenario = "ipv6-" + engine
+		if routeLoss {
+			scenario += "-route-loss"
+		}
+	} else {
+		uplink = guardIPv4Uplink(t, endpoint)
+	}
+	physicalDNS := uplink.open(t, scenario+"-before")
 	recoveryRoot = t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
@@ -245,8 +267,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	physicalDNS.requireBlocked(t, scenario+"-active")
-	checkNewPhysicalDNSBlocked(t, scenario+"-active", dnsServer, endpoint)
+	uplink.requireBlocked(t, physicalDNS, scenario+"-active")
 	client := &http.Client{Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true}, Timeout: 5 * time.Second}
 	for _, ip := range []net.IP{target, target6} {
 		response, err := client.Get("https://" + net.JoinHostPort(ip.String(), "443") + "/data")
@@ -282,7 +303,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	}
 	if routeLoss {
 		// Override only the IPv4 monitor probe on the disposable VM. Keep
-		// the route until the monitor has revoked the permits and stopped Xray.
+		// the route until the monitor has revoked the permits and stopped the core.
 		create := fmt.Sprintf(`$ErrorActionPreference='Stop'
         $nic=Get-NetIPAddress -IPAddress '%s' -AddressFamily IPv4
         $gw=(Get-NetRoute -InterfaceIndex $nic.InterfaceIndex -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1).NextHop
@@ -311,6 +332,14 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("core did not exit")
 	}
+	if routeLoss {
+		tunMu.Lock()
+		interrupted := s.guardInterrupted
+		tunMu.Unlock()
+		if !interrupted {
+			t.Fatal("core exited without a route-monitor intervention")
+		}
+	}
 	deadline := time.Now().Add(12 * time.Second)
 	guard := filepath.Join(filepath.Dir(core), "NexusWfpGuard.exe")
 	for {
@@ -326,8 +355,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	physicalDNS.requireBlocked(t, scenario+"-stopped")
-	checkNewPhysicalDNSBlocked(t, scenario+"-stopped", dnsServer, endpoint)
+	uplink.requireBlocked(t, physicalDNS, scenario+"-stopped")
 	// Confirm network recovery through the owner path before opening fresh sockets.
 	tunMu.Lock()
 	recoverTunFor(recoveryRoot, "owner")
@@ -336,7 +364,7 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	if pending {
 		t.Fatal("owner recovery incomplete")
 	}
-	openGuardDNS(t, dnsServer, endpoint, scenario+"-after")
+	uplink.open(t, scenario+"-after")
 	t.Logf("%s: pre-existing physical TCP/UDP DNS sockets denied while protected and after crash; fresh DNS queries succeeded after owner release", engine)
 	t.Logf("%s: protected system IPv4 and IPv6 HTTPS and UDP round trips; stale interface permits revoked after core exit", engine)
 }

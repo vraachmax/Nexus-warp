@@ -1,7 +1,7 @@
 name: Desktop workspace
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/native-windows-client-v2]
   push:
     branches: [main, feature/native-windows-client-v2]
   workflow_dispatch:
