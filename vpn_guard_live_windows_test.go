@@ -42,7 +42,7 @@ func TestGuardedReconnect(t *testing.T) {
 	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
 		t.Skip("requires disposable Windows runner")
 	}
-	for _, scenario := range []string{"success", "unavailable", "disconnect"} {
+	for _, scenario := range []string{"success", "unavailable", "disconnect", "disconnect-in-flight"} {
 		t.Run(scenario, func(t *testing.T) { checkProtectedRoundTrip(t, "xray", false, scenario) })
 	}
 }
@@ -245,6 +245,8 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 	defer cancel()
 	var retryProbe atomic.Bool
 	var unexpectedPolicy atomic.Bool
+	probeReady := make(chan struct{}, 1)
+	probeCancelled := make(chan error, 1)
 	probe := func(ctx context.Context, s *tunSession) (int, error) {
 		if retryScenario != "" && s.reconnect == nil {
 			retryProbe.Store(true)
@@ -253,7 +255,15 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 				unexpectedPolicy.Store(true)
 			}
 		}
-		return probeTunURL(ctx, s, "https://"+target.String()+"/health")
+		delay, err := probeTunURL(ctx, s, "https://"+target.String()+"/health")
+		if retryScenario == "disconnect-in-flight" && s.reconnect == nil && err == nil {
+			probeReady <- struct{}{}
+			<-ctx.Done()
+			probeCancelled <- ctx.Err()
+			// Deliver the successful probe even after cancellation to verify
+			// that a late success cannot authorize the replacement.
+		}
+		return delay, err
 	}
 	tunMu.Lock()
 	err = launchTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, engine, probe, nil, retryScenario != "")
@@ -278,7 +288,11 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		if retryScenario == "unavailable" {
 			denyHealth.Store(true)
 		}
-		checkGuardedReconnect(t, s, retryScenario, filepath.Join(filepath.Dir(core), "NexusWfpGuard.exe"))
+		if retryScenario == "disconnect-in-flight" {
+			checkDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
+		} else {
+			checkGuardedReconnect(t, s, retryScenario, filepath.Join(filepath.Dir(core), "NexusWfpGuard.exe"))
+		}
 		if unexpectedPolicy.Load() {
 			t.Fatal("base policy was not the sole WFP policy during the replacement HTTPS probe")
 		}

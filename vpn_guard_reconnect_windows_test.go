@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+
+	"nexus-connect/internal/service"
 )
 
 func checkGuardedReconnect(t *testing.T, first *tunSession, scenario, guard string) {
@@ -96,5 +100,61 @@ func checkGuardedReconnect(t *testing.T, first *tunSession, scenario, guard stri
 	defer tunMu.Unlock()
 	if currentTun != nil || pendingTunReconnect != nil || !recoveryPending || count() != "5" {
 		t.Fatal("retry budget did not end in a blocked state")
+	}
+}
+
+// Use the same scoped dispatcher the named pipe calls after authenticating
+// its client. Hold the desktop lock to separate the cancellation signal from
+// authorized policy release and inspect WFP between them.
+func checkDisconnectDuringReplacement(t *testing.T, first *tunSession, ready <-chan struct{}, cancelled <-chan error) {
+	t.Helper()
+	if err := first.cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ready:
+	case <-time.After(22 * time.Second):
+		t.Fatal("replacement did not reach a successful controlled HTTPS probe")
+	}
+
+	previousMode := controllerServiceMode
+	controllerServiceMode = true
+	defer func() { controllerServiceMode = previousMode }()
+	controller := &api{service: &service.Service{Root: recoveryRoot}}
+	request := controllerRequest{Path: "api/vpn-tun", Method: "POST", Body: json.RawMessage(`{"action":"disconnect","consent":true}`)}
+	response := make(chan controllerResponse, 1)
+	desktopLock.Lock()
+	go func() { response <- controllerDispatchScoped(controller, request, first.owner) }()
+	defer func() {
+		desktopLock.Unlock()
+		select {
+		case reply := <-response:
+			var state map[string]any
+			if reply.Status != 200 || json.Unmarshal(reply.Body, &state) != nil || state["active"] != false || state["recoveryPending"] != false {
+				t.Errorf("owner disconnect did not finish cleanup: %d %s", reply.Status, reply.Body)
+			}
+			if count, err := registeredGuardFilters(); err != nil || count != 0 {
+				t.Errorf("owner disconnect left WFP filters: count=%d, err=%v", count, err)
+			}
+		case <-time.After(35 * time.Second):
+			t.Error("owner disconnect did not complete")
+		}
+	}()
+	select {
+	case err := <-cancelled:
+		if err != context.Canceled {
+			t.Fatalf("owner did not cancel the running attempt: %v", err)
+		}
+	case <-time.After(6 * time.Second):
+		t.Fatal("controller did not cancel before acquiring its cleanup lock")
+	}
+
+	tunMu.Lock()
+	defer tunMu.Unlock()
+	if currentTun != nil || pendingTunReconnect != nil || !recoveryPending || tunStateLocked(first.owner)["active"] != false {
+		t.Fatal("cancelled attempt published a replacement session or lost recovery state")
+	}
+	if err := checkReconnectBase(); err != nil {
+		t.Fatalf("cancelled attempt changed WFP before authorized release: %v", err)
 	}
 }

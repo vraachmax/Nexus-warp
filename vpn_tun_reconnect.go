@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -24,6 +25,37 @@ func cancelTunReconnectLocked(owner string) {
 	if pendingTunReconnect != nil && (owner == "" || owner == pendingTunReconnect.owner) {
 		pendingTunReconnect = nil
 	}
+}
+
+// The controller can signal cancellation before taking tunMu. This mutex
+// serializes that signal with committing the replacement's WFP permits.
+var runningTunReconnect struct {
+	sync.Mutex
+	owner  string
+	cancel context.CancelFunc
+}
+
+func cancelRunningTunReconnect(owner string) {
+	runningTunReconnect.Lock()
+	defer runningTunReconnect.Unlock()
+	if runningTunReconnect.owner == owner && runningTunReconnect.cancel != nil {
+		runningTunReconnect.cancel()
+	}
+}
+
+func bindReplacementTun(ctx context.Context) error {
+	runningTunReconnect.Lock()
+	defer runningTunReconnect.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	// Wait for the WFP transaction result. Killing the helper on
+	// cancellation could leave its commit outcome unknown.
+	if err := runTunGuard("bind"); err != nil {
+		return err
+	}
+	runningTunReconnect.cancel = nil
+	return nil
 }
 
 func checkReconnectBase() error {
@@ -68,9 +100,19 @@ func scheduleTunReconnectLocked(s *tunSession) {
 		if pendingTunReconnect != s {
 			return
 		}
-		pendingTunReconnect = nil
 		ctx, cancel := context.WithTimeout(context.Background(), guardedReconnectTimeout)
-		defer cancel()
+		runningTunReconnect.Lock()
+		runningTunReconnect.owner = s.owner
+		runningTunReconnect.cancel = cancel
+		runningTunReconnect.Unlock()
+		defer func() {
+			runningTunReconnect.Lock()
+			runningTunReconnect.owner = ""
+			runningTunReconnect.cancel = nil
+			runningTunReconnect.Unlock()
+			cancel()
+		}()
+		pendingTunReconnect = nil
 		err := launchTunLocked(ctx, filepath.Dir(s.dir), s.owner, s.id, s.label,
 			s.reconnect.node, false, true, s.engine, s.reconnect.probe, s, false)
 		if err != nil && recoveryNotice == reconnectScheduledNotice {

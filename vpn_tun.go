@@ -222,10 +222,10 @@ func launchTunLocked(ctx context.Context,root,owner,id,label string,node map[str
    probeCtx,cancel:=context.WithTimeout(ctx,10*time.Second)
    delay,err:=probe(probeCtx,s);cancel()
    if err!=nil{readinessError=err}else{readinessError=errors.New("Маршруты IPv4 и IPv6 через NEXUS не подтверждены")}
-   if err==nil{routes,e:=sampleTunRoutes();if e==nil&&routes.IPv4&&routes.IPv6&&ctx.Err()==nil{
+   if err==nil&&ctx.Err()==nil{routes,e:=sampleTunRoutes();if e==nil&&routes.IPv4&&routes.IPv6&&ctx.Err()==nil{
     if previous!=nil {
      select{case <-s.done:currentTun=nil;recoverTun(recoveryRoot);return readinessError;default:}
-     if err=runTunGuard("bind");err!=nil{_ = stopTunLocked(s,"");return err}
+     if err=bindReplacementTun(ctx);err!=nil{_ = stopTunLocked(s,"");return err}
     }
     s.routes=routes;s.delay=delay;s.started=time.Now();s.routeChecked=s.started;s.routeHealthy=true;recoveryPending=false;go monitorTunRoutes(s);tunNotice="Адаптер активен; HTTPS через узел и выбор контрольных маршрутов IPv4/IPv6 подтверждены. Утечки и Kill Switch ещё не проверены.";return nil}}
   }
@@ -283,6 +283,9 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  if body.Action=="state"{tunMu.Lock();defer tunMu.Unlock();send(w,200,tunStateLocked(owner));return}
  if !body.Consent{fail(w,403,errors.New("Подтвердите сетевую операцию"));return}
  if body.Action!="connect-protected"&&body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"&&body.Action!="validate-xray"&&body.Action!="validate-auto"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
+ if body.Action=="disconnect" {
+  cancelRunningTunReconnect(owner)
+ }
  desktopLock.Lock();defer desktopLock.Unlock()
  tunMu.Lock();defer tunMu.Unlock()
  if body.Action=="disconnect"{
