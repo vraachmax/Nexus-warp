@@ -1,9 +1,18 @@
-param([Parameter(Mandatory=$true)][string]$Installer)
+param(
+    [Parameter(Mandatory=$true)][string]$Installer,
+    [Parameter(Mandatory=$true)][string]$ScmProbeIso
+)
 $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $serviceName = 'NexusNativeController'
 $installDir = Join-Path $env:ProgramFiles 'NEXUS Native'
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Unexpected existing NEXUS service on clean test runner' }
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'SCM probe requires a disposable GitHub-hosted runner'
+}
+. (Join-Path $PSScriptRoot 'scm-probe.ps1')
+$probeIso = (Resolve-Path -LiteralPath $ScmProbeIso).Path
+$fixture = $null
 function Invoke-Controller([string]$Path,[string]$Method,[object]$Body) {
     $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'NexusNativeController.v1', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Identification)
     try {
@@ -153,16 +162,27 @@ try {
     # Disposable runner only. Arm through the installed service. Use a reserved
     # address and stop the actual child before the connection could succeed.
     $guard = Join-Path $installDir 'native\NexusWfpGuard.exe'
-    $ip = [Net.Dns]::GetHostAddresses('github.com') | Where-Object AddressFamily -eq InterNetwork | Select-Object -First 1
-    function Test-Probe {
-        $client = New-Object Net.Sockets.TcpClient
-        try { return $client.ConnectAsync($ip,443).Wait(2000) -and $client.Connected }
-        catch { return $false } finally { $client.Dispose() }
+    $fixture = Start-ScmProbeFixture $probeIso (Join-Path (Get-Location) 'scm-probe-evidence')
+    function Test-Probe([string]$Phase) {
+        $started = [DateTime]::UtcNow
+        $client = [Net.Sockets.TcpClient]::new()
+        $connected = $false
+        $socket = $null
+        $probeError = $null
+        try {
+            $connected = $client.ConnectAsync($fixture.Address, $fixture.Port).Wait(2000) -and $client.Connected
+            $socket = [string]$client.Client.LocalEndPoint
+        } catch { $probeError = $_.Exception.GetBaseException().GetType().Name }
+        finally { $client.Dispose() }
+        # The ETL observes every probe. Keep normally blocked polling iterations
+        # on the fast path. Snapshot unusual success before the original throw.
+        Write-ScmProbeEvidence $fixture $guard $Phase $started $connected $socket $probeError ($Phase -ne 'scm-recovery' -or $connected)
+        return $connected
     }
-    if (!(Test-Probe)) { throw 'TCP control unavailable before arming' }
-    $link = 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=tls#GuardSmoke'
+    if (!(Test-Probe 'before-arming')) { throw 'TCP control unavailable before arming' }
+    $link = 'vless://12345678-1234-1234-1234-123456789abc@198.19.64.3:443?security=tls#GuardSmoke'
     $imported = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$link;consent=$true}
-    $row = @($imported.body.nodes | Where-Object label -like 'GuardSmoke*192.0.2.1:443')
+    $row = @($imported.body.nodes | Where-Object label -like 'GuardSmoke*198.19.64.3:443')
     if ($row.Count -ne 1) { throw 'Protected test node missing' }
     # Independent emergency cleanup if the worker loses contact with Actions.
     $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 150; & '$guard' clear`"" -PassThru
@@ -189,18 +209,19 @@ try {
         $engine = Wait-GuardedCore @('5','7')
         $engine | Stop-Process -Force
         Wait-Job $request -Timeout 18 | Out-Null
-        if ((Test-Probe) -or (& $guard status) -notin @('5','7')) { throw 'Guard lost after engine exit' }
+        if ((Test-Probe 'after-core-exit') -or (& $guard status) -notin @('5','7')) { throw 'Guard lost after engine exit' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Owner release after core exit failed' }
+        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe 'after-core-owner-release')) { throw 'Owner release after core exit failed' }
 
         # This time the controller dies with a live core and both LUID permits.
         $request = Start-GuardedAttempt
         $engine = Wait-GuardedCore @('7')
         $childId = $engine.Id
+        Write-ScmProbeEvidence $fixture $guard 'before-scm-kill' ([DateTime]::UtcNow) $null '' ''
         Stop-Process -Id $servicePid -Force
         $deadline = (Get-Date).AddSeconds(45)
         do {
-            if (Test-Probe) { throw 'Direct TCP reached its destination during SCM recovery' }
+            if (Test-Probe 'scm-recovery') { throw 'Direct TCP reached its destination during SCM recovery' }
             Start-Sleep -Milliseconds 250
             $restarted = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
         } until (($restarted.State -eq 'Running' -and $restarted.ProcessId -ne $servicePid) -or (Get-Date) -gt $deadline)
@@ -208,23 +229,23 @@ try {
         $state = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
         if ($state.status -ne 200 -or !$state.body.recoveryPending -or $state.body.active) { throw 'Protected recovery journal missing after service crash' }
         if (Get-Process -Id $childId -ErrorAction SilentlyContinue) { throw 'Orphaned core after service exit' }
-        if ((Test-Probe) -or (& $guard status) -ne '5') { throw 'Invalid protected policy after service recovery' }
+        if ((Test-Probe 'after-scm-restart') -or (& $guard status) -ne '5') { throw 'Invalid protected policy after service recovery' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Intentional disconnect failed to restore TCP' }
+        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe 'after-scm-owner-release')) { throw 'Intentional disconnect failed to restore TCP' }
         Write-Host 'PASS: SCM recovered with live child terminated, LUID permits revoked and direct TCP blocked until owner release'
         # Reproduce persistent WFP objects left without their owner journal.
         Stop-Service -Name $serviceName -ErrorAction Stop
-        & $guard arm (Join-Path $installDir 'native\xray.exe') '192.0.2.1' 443 tcp
+        & $guard arm (Join-Path $installDir 'native\xray.exe') '198.19.64.3' 443 tcp
         if ($LASTEXITCODE -ne 0) { throw 'Orphan policy fixture failed' }
         Start-Service -Name $serviceName -ErrorAction Stop
         $state = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
         if ($state.status -ne 200 -or !$state.body.recoveryPending) { throw 'Missing owner journal was treated as clean' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 409 -or (& $guard status) -ne '5' -or (Test-Probe)) { throw 'Ownerless WFP rules were released' }
+        if ($off.status -ne 409 -or (& $guard status) -ne '5' -or (Test-Probe 'ownerless-guard')) { throw 'Ownerless WFP rules were released' }
         & $guard clear
         if ($LASTEXITCODE -ne 0) { throw 'Administrative release failed' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 200 -or $off.body.recoveryPending -or !(Test-Probe)) { throw 'Recovery after administrative release failed' }
+        if ($off.status -ne 200 -or $off.body.recoveryPending -or !(Test-Probe 'after-admin-release')) { throw 'Recovery after administrative release failed' }
         Write-Host 'PASS: ownerless WFP policy retained until administrative recovery'
     } finally {
         & $guard clear
@@ -232,6 +253,7 @@ try {
     }
     Write-Host 'PASS: installer, SCM, IPC, GUI lifecycle and service crash recovery'
 } finally {
+    if ($fixture) { Stop-ScmProbeFixture $fixture }
     $uninstaller = Join-Path $installDir 'Uninstall.exe'
     if (Test-Path -LiteralPath $uninstaller) {
         $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru

@@ -1,0 +1,126 @@
+# Test fixture only. Run on a disposable GitHub-hosted Windows runner.
+function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
+    $fixture = [pscustomobject]@{
+        Name = "NexusScmProbe-$PID"
+        Evidence = $Evidence
+        Address = [Net.IPAddress]::Parse('198.19.64.2')
+        Port = 18080
+        InterfaceIndex = 0
+        Switch = $false
+        Vm = $false
+        Filter = $false
+        Capture = $false
+    }
+    try {
+        $null = New-Item -ItemType Directory -Force $Evidence
+        $null = New-VMSwitch -Name $fixture.Name -SwitchType Internal
+        $fixture.Switch = $true
+        $nic = Get-NetAdapter -Name "vEthernet ($($fixture.Name))"
+        $fixture.InterfaceIndex = $nic.ifIndex
+        $null = New-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress '198.19.64.1' -PrefixLength 24
+        $null = New-VM -Name $fixture.Name -Generation 1 -MemoryStartupBytes 384MB -SwitchName $fixture.Name -NoVHD
+        $fixture.Vm = $true
+        $dvd = Get-VMDvdDrive -VMName $fixture.Name
+        if ($dvd) { $dvd | Set-VMDvdDrive -Path $Iso }
+        else { Add-VMDvdDrive -VMName $fixture.Name -Path $Iso }
+        Set-VMBios -VMName $fixture.Name -StartupOrder @('CD','IDE','LegacyNetworkAdapter','Floppy')
+        Start-VM -Name $fixture.Name
+        # Boot readiness is separate from the timed protected probes.
+        $deadline = [DateTime]::UtcNow.AddSeconds(50)
+        do {
+            $client = [Net.Sockets.TcpClient]::new()
+            try { $ready = $client.ConnectAsync($fixture.Address, $fixture.Port).Wait(500) -and $client.Connected }
+            catch { $ready = $false }
+            finally { $client.Dispose() }
+            if ($ready) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (!$ready) { throw 'Isolated SCM TCP peer did not boot' }
+
+        $filterList = (pktmon filter list | Out-String)
+        if ($LASTEXITCODE -ne 0 -or $filterList -notmatch '(?i)no (?:packet )?filters') {
+            throw 'Expected no existing Packet Monitor filters on the disposable runner'
+        }
+        pktmon filter add $fixture.Name -i $fixture.Address.IPAddressToString -t TCP -p $fixture.Port | Out-Host
+        if ($LASTEXITCODE) { throw 'Cannot add SCM probe capture filter' }
+        $fixture.Filter = $true
+        $nic | Select-Object Name, ifIndex, MacAddress | ConvertTo-Json |
+            Out-File (Join-Path $Evidence 'isolated-interface.json') -Encoding utf8
+        pktmon list --all | Out-File (Join-Path $Evidence 'components.txt') -Encoding utf8
+        pktmon start --capture --comp nics --pkt-size 128 --file-name (Join-Path $Evidence 'probe.etl') | Out-Host
+        if ($LASTEXITCODE) { throw 'Cannot start SCM probe capture' }
+        $fixture.Capture = $true
+        return $fixture
+    } catch {
+        Stop-ScmProbeFixture $fixture
+        throw
+    }
+}
+
+function Stop-ScmProbeFixture($Fixture) {
+    if ($Fixture.Capture) {
+        pktmon stop | Out-Host
+        if ($LASTEXITCODE) { Write-Warning 'SCM probe capture did not stop cleanly' }
+        pktmon etl2txt (Join-Path $Fixture.Evidence 'probe.etl') --out (Join-Path $Fixture.Evidence 'probe.txt') --verbose 3 | Out-Host
+        if ($LASTEXITCODE) { Write-Warning 'SCM probe trace conversion failed; retained ETL' }
+        else {
+            $matches = @(Select-String -Path (Join-Path $Fixture.Evidence 'probe.txt') -SimpleMatch $Fixture.Address.IPAddressToString)
+            Write-Host "SCM probe trace lines matching the owned peer address: $($matches.Count)"
+        }
+    }
+    if ($Fixture.Filter) {
+        $filterList = (pktmon filter list | Out-String)
+        if ($LASTEXITCODE -eq 0 -and $filterList.Contains($Fixture.Name) -and
+            $filterList -notmatch "(?im)^\s*\d+\s+(?!$([regex]::Escape($Fixture.Name))\b)\S+") {
+            pktmon filter remove | Out-Host
+            if ($LASTEXITCODE) { Write-Warning 'SCM probe capture filter cleanup failed' }
+        } else { Write-Warning 'Packet Monitor filter state changed during the fixture' }
+    }
+    if ($Fixture.Vm) {
+        Stop-VM -Name $Fixture.Name -TurnOff -Force -ErrorAction Continue
+        Remove-VM -Name $Fixture.Name -Force -ErrorAction Continue
+    }
+    if ($Fixture.Switch) { Remove-VMSwitch -Name $Fixture.Name -Force -ErrorAction Continue }
+}
+
+function Write-ScmProbeEvidence($Fixture, [string]$Guard, [string]$Phase, [datetime]$Began, $Connected, [string]$Socket, [string]$ProbeError, [bool]$Snapshot = $true) {
+    $finished = [DateTime]::UtcNow
+    $route = $null
+    $routeError = $null
+    $class = 'not-sampled'
+    $filterCount = $null
+    $guardExit = $null
+    if ($Snapshot) {
+        try {
+            $route = Find-NetRoute -RemoteIPAddress $Fixture.Address.IPAddressToString |
+                Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' } | Select-Object -First 1
+        } catch { $routeError = $_.Exception.GetType().Name }
+        $class = 'unresolved'
+        if ($route) {
+            if ($route.InterfaceAlias -eq 'NexusVPN') { $class = 'tun' }
+            elseif ($route.InterfaceIndex -eq $Fixture.InterfaceIndex) { $class = 'isolated-uplink' }
+            else { $class = 'other' }
+        }
+        $filterCount = & $Guard status 2>$null
+        $guardExit = $LASTEXITCODE
+    }
+    $record = [ordered]@{
+        phase = $Phase
+        probeStartUtc = $Began.ToString('o')
+        probeEndUtc = $finished.ToString('o')
+        connected = $Connected
+        localSocket = $Socket
+        probeError = $ProbeError
+        routeClass = $class
+        routeIndex = $route.InterfaceIndex
+        prefix = $route.DestinationPrefix
+        routeError = $routeError
+        isolatedInterfaceIndex = $Fixture.InterfaceIndex
+        wfpCount = $filterCount
+        wfpExit = $guardExit
+        snapshotEndUtc = [DateTime]::UtcNow.ToString('o')
+    }
+    $line = $record | ConvertTo-Json -Compress
+    Add-Content -Path (Join-Path $Fixture.Evidence 'phases.jsonl') -Value $line -Encoding utf8
+    Write-Host "SCM probe $line"
+}

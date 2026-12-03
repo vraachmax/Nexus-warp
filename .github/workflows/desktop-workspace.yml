@@ -114,21 +114,45 @@ jobs:
             release/NEXUS-Native-Setup-x64.exe
             release/NEXUS-Native-Windows-x64.sha256
           if-no-files-found: error
+  scm-probe-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build isolated TCP peer ISO
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends linux-image-virtual initramfs-tools busybox-static grub-pc-bin xorriso cpio
+          sudo bash scripts/tests/build-scm-probe-iso.sh "$RUNNER_TEMP/nexus-scm-probe.iso"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-scm-probe-fixture
+          path: ${{ runner.temp }}/nexus-scm-probe.iso
+          if-no-files-found: error
   native-installer-smoke:
     runs-on: windows-latest
-    needs: [windows, package]
+    needs: [windows, package, scm-probe-fixture]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: NEXUS-Native-Windows-x64-preview
           path: native-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-scm-probe-fixture
+          path: scm-fixture
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Install native app, verify SCM and IPC, uninstall
         shell: powershell
-        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe
+        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -ScmProbeIso .\scm-fixture\nexus-scm-probe.iso
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-SCM-Probe-Evidence
+          path: scm-probe-evidence/
+          if-no-files-found: warn
       - name: Exercise packaged Xray and Mihomo TUN on an isolated fixture route
         shell: pwsh
         run: |
