@@ -21,6 +21,11 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $nic = Get-NetAdapter -Name "vEthernet ($($fixture.Name))"
         $fixture.InterfaceIndex = $nic.ifIndex
         $null = New-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress '198.19.64.1' -PrefixLength 24
+        # Scope the fixture addresses to this switch. If Windows cannot select
+        # that interface, never send a test connection through the default NIC.
+        foreach ($address in @('198.19.64.2', '198.19.64.3')) {
+            $null = New-NetRoute -DestinationPrefix "$address/32" -InterfaceIndex $nic.ifIndex -NextHop '0.0.0.0' -PolicyStore ActiveStore
+        }
         $null = New-VM -Name $fixture.Name -Generation 1 -MemoryStartupBytes 768MB -SwitchName $fixture.Name -NoVHD
         $fixture.Vm = $true
         $dvd = Get-VMDvdDrive -VMName $fixture.Name
@@ -56,6 +61,13 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $deadline = [DateTime]::UtcNow.AddSeconds(50)
         $lastBootProbe = 'not-attempted'
         do {
+            $route = Find-NetRoute -RemoteIPAddress $fixture.Address.IPAddressToString |
+                Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' } | Select-Object -First 1
+            if ($route.InterfaceIndex -ne $fixture.InterfaceIndex) {
+                $lastBootProbe = 'route does not use isolated interface'
+                Start-Sleep -Milliseconds 250
+                continue
+            }
             $client = [Net.Sockets.TcpClient]::new()
             try {
                 $ready = $false
@@ -80,6 +92,9 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
             Start-Sleep -Milliseconds 250
         } while ([DateTime]::UtcNow -lt $deadline)
         if (!$ready) {
+            Get-NetAdapter -InterfaceIndex $fixture.InterfaceIndex | Out-Host
+            Get-NetIPAddress -InterfaceIndex $fixture.InterfaceIndex -AddressFamily IPv4 | Out-Host
+            Get-NetRoute -InterfaceIndex $fixture.InterfaceIndex -AddressFamily IPv4 | Out-Host
             Find-NetRoute -RemoteIPAddress $fixture.Address.IPAddressToString | Out-Host
             Get-NetNeighbor -InterfaceIndex $fixture.InterfaceIndex -IPAddress $fixture.Address.IPAddressToString -ErrorAction SilentlyContinue | Out-Host
             throw "Isolated SCM TCP peer did not return marker. Last probe: $lastBootProbe"
