@@ -10,6 +10,9 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         Vm = $false
         Filter = $false
         Capture = $false
+        Serial = $null
+        SerialLog = $null
+        SerialCopy = $null
     }
     try {
         $null = New-Item -ItemType Directory -Force $Evidence
@@ -18,13 +21,18 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $nic = Get-NetAdapter -Name "vEthernet ($($fixture.Name))"
         $fixture.InterfaceIndex = $nic.ifIndex
         $null = New-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress '198.19.64.1' -PrefixLength 24
-        $null = New-VM -Name $fixture.Name -Generation 1 -MemoryStartupBytes 384MB -SwitchName $fixture.Name -NoVHD
+        $null = New-VM -Name $fixture.Name -Generation 1 -MemoryStartupBytes 768MB -SwitchName $fixture.Name -NoVHD
         $fixture.Vm = $true
         $dvd = Get-VMDvdDrive -VMName $fixture.Name
         if ($dvd) { $dvd | Set-VMDvdDrive -Path $Iso }
         else { Add-VMDvdDrive -VMName $fixture.Name -Path $Iso }
         Set-VMBios -VMName $fixture.Name -StartupOrder @('CD','IDE','LegacyNetworkAdapter','Floppy')
+        Set-VMComPort -VMName $fixture.Name -Number 1 -Path "\\.\pipe\$($fixture.Name)-serial"
         Start-VM -Name $fixture.Name
+        $fixture.Serial = [IO.Pipes.NamedPipeClientStream]::new('.', "$($fixture.Name)-serial", [IO.Pipes.PipeDirection]::In, [IO.Pipes.PipeOptions]::Asynchronous)
+        $fixture.Serial.Connect(5000)
+        $fixture.SerialLog = [IO.File]::Create((Join-Path $Evidence 'peer-boot.txt'))
+        $fixture.SerialCopy = $fixture.Serial.CopyToAsync($fixture.SerialLog)
         # Boot readiness is separate from the timed protected probes.
         $deadline = [DateTime]::UtcNow.AddSeconds(50)
         do {
@@ -90,6 +98,15 @@ function Stop-ScmProbeFixture($Fixture) {
     if ($Fixture.Vm) {
         Stop-VM -Name $Fixture.Name -TurnOff -Force -ErrorAction Continue
         Remove-VM -Name $Fixture.Name -Force -ErrorAction Continue
+    }
+    if ($Fixture.Serial) { $Fixture.Serial.Dispose() }
+    if ($Fixture.SerialCopy) {
+        try { $null = $Fixture.SerialCopy.Wait(2000) }
+        catch { Write-Verbose 'Serial pipe closed when the test VM stopped' }
+    }
+    if ($Fixture.SerialLog) {
+        $Fixture.SerialLog.Dispose()
+        Get-Content -Path (Join-Path $Fixture.Evidence 'peer-boot.txt') -Tail 35 | Out-Host
     }
     if ($Fixture.Switch) { Remove-VMSwitch -Name $Fixture.Name -Force -ErrorAction Continue }
 }
