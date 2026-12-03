@@ -107,7 +107,7 @@ function Stop-ScmProbeFixture($Fixture) {
     if ($Fixture.SerialLog) {
         $Fixture.SerialLog.Dispose()
         $bootLog = Join-Path $Fixture.Evidence 'peer-boot.txt'
-        Select-String -Path $bootLog -Pattern 'nexus-|not found|Error|panic|modprobe' |
+        Select-String -Path $bootLog -Pattern 'nexus-|not found|No such file|failed|Error|panic|modprobe|busybox' |
             Select-Object -Last 25 | Out-Host
     }
     if ($Fixture.Switch) { Remove-VMSwitch -Name $Fixture.Name -Force -ErrorAction Continue }

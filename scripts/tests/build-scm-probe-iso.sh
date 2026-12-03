@@ -22,6 +22,7 @@ cat > "$work/overlay/nexus-init" <<'INIT'
 set -eux
 bb=/busybox
 export PATH=/bin:/sbin
+$bb mkdir -p /proc /sys /dev
 $bb mount -t proc proc /proc
 $bb mount -t sysfs sysfs /sys
 $bb mount -t devtmpfs devtmpfs /dev
