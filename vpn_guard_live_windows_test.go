@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -122,7 +123,8 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 	origin.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
 	origin.StartTLS()
 	defer origin.Close()
-	echo, err := net.ListenPacket("udp4", origin.Listener.Addr().String())
+	// UDP has its own port allocation and exclusion ranges on Windows.
+	echo, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,10 +156,15 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 	listener.Close()
 	// Xray's server-side Freedom outbound blocks loopback by default for
 	// Trojan clients. Allow only the temporary HTTPS/UDP origin after redirect.
-	originAddr := origin.Listener.Addr().(*net.TCPAddr)
-	forward := map[string]any{
-		"redirect":   originAddr.String(),
-		"finalRules": []any{map[string]any{"action": "allow", "ip": []string{originAddr.IP.String() + "/32"}, "port": originAddr.Port}},
+	fixtureOutbound := func(tag string, addr netip.AddrPort) map[string]any {
+		ip := addr.Addr().Unmap().String()
+		return map[string]any{
+			"tag": tag, "protocol": "freedom", "sendThrough": ip,
+			"settings": map[string]any{
+				"redirect":   net.JoinHostPort(ip, fmt.Sprint(addr.Port())),
+				"finalRules": []any{map[string]any{"action": "allow", "ip": []string{ip + "/32"}, "port": addr.Port()}},
+			},
+		}
 	}
 	peer := map[string]any{
 		"log": map[string]string{"loglevel": "info"},
@@ -168,11 +175,12 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		}},
 		"outbounds": []any{
 			map[string]string{"tag": "discard", "protocol": "blackhole"},
-			map[string]any{"tag": "origin", "protocol": "freedom", "sendThrough": originAddr.IP.String(), "settings": forward},
+			fixtureOutbound("https-origin", origin.Listener.Addr().(*net.TCPAddr).AddrPort()),
+			fixtureOutbound("udp-origin", echo.LocalAddr().(*net.UDPAddr).AddrPort()),
 		},
 		"routing": map[string]any{"rules": []any{
-			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "tcp", "port": 443, "outboundTag": "origin"},
-			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "udp", "port": 18443, "outboundTag": "origin"},
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "tcp", "port": 443, "outboundTag": "https-origin"},
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "udp", "port": 18443, "outboundTag": "udp-origin"},
 		}},
 	}
 	if engine == "mihomo" {
