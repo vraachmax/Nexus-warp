@@ -18,6 +18,7 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $null = New-Item -ItemType Directory -Force $Evidence
         $null = New-VMSwitch -Name $fixture.Name -SwitchType Internal
         $fixture.Switch = $true
+        Set-VMNetworkAdapter -ManagementOS -Name $fixture.Name -StaticMacAddress '00155D7E6401'
         $nic = Get-NetAdapter -Name "vEthernet ($($fixture.Name))"
         $fixture.InterfaceIndex = $nic.ifIndex
         $null = New-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress '198.19.64.1' -PrefixLength 24
@@ -25,9 +26,11 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         # that interface, never send a test connection through the default NIC.
         foreach ($address in @('198.19.64.2', '198.19.64.3')) {
             $null = New-NetRoute -DestinationPrefix "$address/32" -InterfaceIndex $nic.ifIndex -NextHop '0.0.0.0' -PolicyStore ActiveStore
+            $null = New-NetNeighbor -InterfaceIndex $nic.ifIndex -IPAddress $address -LinkLayerAddress '00-15-5D-7E-64-02' -State Permanent -PolicyStore ActiveStore
         }
         $null = New-VM -Name $fixture.Name -Generation 1 -MemoryStartupBytes 768MB -SwitchName $fixture.Name -NoVHD
         $fixture.Vm = $true
+        Set-VMNetworkAdapter -VMName $fixture.Name -StaticMacAddress '00155D7E6402'
         $dvd = Get-VMDvdDrive -VMName $fixture.Name
         if ($dvd) { $dvd | Set-VMDvdDrive -Path $Iso }
         else { Add-VMDvdDrive -VMName $fixture.Name -Path $Iso }

@@ -36,6 +36,7 @@ done
 $bb ip addr add 198.19.64.2/24 dev eth0
 $bb ip addr add 198.19.64.3/24 dev eth0
 $bb ip link set eth0 up
+$bb ip neigh replace 198.19.64.1 lladdr 00:15:5d:7e:64:01 nud permanent dev eth0
 exec /nexus-probe-peer
 INIT
 chmod +x "$work/overlay/nexus-init"
