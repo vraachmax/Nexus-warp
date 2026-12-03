@@ -1,5 +1,5 @@
 # Test fixture only. Run on a disposable GitHub-hosted Windows runner.
-function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
+function Start-ScmProbeFixture([string]$Iso, [string]$Evidence, [switch]$RetryDns) {
     $fixture = [pscustomobject]@{
         Name = "NexusScmProbe-$PID"
         Evidence = $Evidence
@@ -48,7 +48,13 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         if ($filterExit -ne 0 -or !$emptyFilters) {
             throw "Expected no existing Packet Monitor filters (exit $filterExit): $($filterList.Trim())"
         }
-        pktmon filter add $fixture.Name -i $fixture.Address.IPAddressToString -t TCP -p $fixture.Port | Out-Host
+        $transport = 'TCP'
+        $capturePort = $fixture.Port
+        if ($RetryDns) {
+            $transport = 'UDP'
+            $capturePort = 53
+        }
+        pktmon filter add $fixture.Name -i $fixture.Address.IPAddressToString -t $transport -p $capturePort | Out-Host
         if ($LASTEXITCODE) { throw 'Cannot add SCM probe capture filter' }
         $fixture.Filter = $true
         $nic | Select-Object Name, ifIndex, MacAddress | ConvertTo-Json |

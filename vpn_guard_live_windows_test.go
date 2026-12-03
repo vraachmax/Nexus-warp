@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -242,6 +243,24 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		dnsServer = guardResolver(t, endpoint)
 		physicalDNS = openGuardDNS(t, dnsServer, endpoint, scenario+"-before")
 	}
+	var retryDNS net.Conn
+	var openRetryDNS func(string) net.Conn
+	if retryScenario == "disconnect-in-flight" && os.Getenv("NEXUS_GUARD_RETRY_DNS") == "1" {
+		dial := physicalDNSDialer(t, net.IPv4(198, 19, 64, 1), false)
+		openRetryDNS = func(phase string) net.Conn {
+			c, err := dial.Dial("udp4", "198.19.64.2:53")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			if err := exchangeGuardDNS(c, false, "retry-"+phase); err != nil {
+				t.Fatalf("IPv4 UDP DNS %s control: %v", phase, err)
+			}
+			t.Logf("IPv4 UDP DNS %s control: matching synthetic reply", phase)
+			return c
+		}
+		retryDNS = openRetryDNS("before")
+	}
 	recoveryRoot = t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
@@ -259,6 +278,19 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		}
 		delay, err := probeTunURL(ctx, s, "https://"+target.String()+"/health")
 		if (retryScenario == "disconnect-in-flight" || retryScenario == "pipe-status-disconnect") && s.reconnect == nil && err == nil {
+			if retryDNS != nil {
+				// This callback runs before the replacement can bind permits.
+				err := exchangeGuardDNS(retryDNS, false, "retry-during")
+				var socketErr *net.OpError
+				if !errors.As(err, &socketErr) {
+					t.Errorf("IPv4 UDP DNS during retry: expected socket denial or timeout, got %v", err)
+				} else {
+					t.Logf("IPv4 UDP DNS during retry, socket result: %v", err)
+				}
+				if ctx.Err() != nil || checkReconnectBase() != nil {
+					unexpectedPolicy.Store(true)
+				}
+			}
 			probeReady <- struct{}{}
 			<-ctx.Done()
 			if retryScenario == "pipe-status-disconnect" && checkReconnectBase() != nil {
@@ -303,6 +335,9 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		}
 		if retryScenario == "disconnect-in-flight" {
 			checkDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
+			if openRetryDNS != nil {
+				openRetryDNS("after").Close()
+			}
 		} else if retryScenario == "pipe-status-disconnect" {
 			checkPipeDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
 		} else if retryScenario == "disconnect-at-start" {

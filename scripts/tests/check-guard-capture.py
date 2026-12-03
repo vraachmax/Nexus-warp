@@ -58,5 +58,32 @@ def verify(path, mac, source):
     print("PASS: physical IPv4 NIC DNS controls observed for every scenario before and after protection; zero marked protected questions")
 
 
+def verify_retry(path, mac):
+    source = ipaddress.IPv4Address("198.19.64.1").packed
+    destination = ipaddress.IPv4Address("198.19.64.2").packed
+    seen = set()
+    for frame in frames(path):
+        if len(frame) < 42 or frame[6:12] != mac or frame[12:14] != b"\x08\x00":
+            continue
+        ip = frame[14:]
+        if ip[0] >> 4 != 4 or ip[9] != 17 or ip[12:20] != source + destination:
+            continue
+        udp = ip[(ip[0] & 15) * 4:]
+        if udp[2:4] != b"\x00\x35":
+            continue
+        question = udp[21:]
+        match = re.match(rb"nx-retry-(before|during|after)-udp\x10[0-9a-f]{16}\x07invalid\x00\x00\x01\x00\x01", question)
+        if match:
+            seen.add(match[1].decode())
+    print(f"Isolated NIC IPv4 UDP DNS questions captured: {', '.join(sorted(seen)) or 'none'}")
+    if "during" in seen or not {"before", "after"} <= seen:
+        raise ValueError("expected both outbound control questions and no marked question during retry")
+
+
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]), bytes.fromhex(sys.argv[2].replace("-", "")), ipaddress.IPv4Address(sys.argv[3]).packed)
+    capture = Path(sys.argv[1])
+    mac = bytes.fromhex(sys.argv[2].replace("-", ""))
+    if sys.argv[3] == "--retry":
+        verify_retry(capture, mac)
+    else:
+        verify(capture, mac, ipaddress.IPv4Address(sys.argv[3]).packed)

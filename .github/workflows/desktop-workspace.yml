@@ -227,6 +227,50 @@ jobs:
             & $guard clear
             if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
           }
+      - name: Verify IPv4 UDP DNS fails closed during guarded Xray replacement
+        shell: powershell
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'nexus-xray-fixture/native'
+          $guard = Join-Path $bin 'NexusWfpGuard.exe'
+          if ((& $guard status) -ne '0') { throw 'Unexpected pre-existing guard' }
+          # Remove the preceding step's filter before the fixture checks for an empty session.
+          $filters = (pktmon filter list | Out-String)
+          if ($LASTEXITCODE -ne 0 -or !$filters.Contains('NexusDNS') -or
+              $filters -match '(?im)^\s*\d+\s+(?!NexusDNS\b)\S+') {
+            throw 'Unexpected Packet Monitor filters before retry DNS fixture'
+          }
+          pktmon filter remove
+          if ($LASTEXITCODE) { throw 'Cannot remove preceding DNS capture filter' }
+          . .\scripts\tests\scm-probe.ps1
+          $evidence = Join-Path (Get-Location) 'retry-dns-evidence'
+          $iso = (Resolve-Path .\scm-fixture\nexus-scm-probe.iso).Path
+          $fixture = Start-ScmProbeFixture $iso $evidence -RetryDns
+          try {
+            $mac = (Get-NetAdapter -InterfaceIndex $fixture.InterfaceIndex).MacAddress
+            $env:NEXUS_GUARD_LIVE = '1'
+            $env:NEXUS_GUARD_RETRY_DNS = '1'
+            $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 120; & '$guard' clear`"" -PassThru
+            & (Join-Path $bin 'protected.test.exe') '-test.v' '-test.run=^TestGuardedReconnect$/^disconnect-in-flight$' '-test.timeout=90s'
+            $testExit = $LASTEXITCODE
+          } finally {
+            & $guard clear
+            if ($LASTEXITCODE -eq 0 -and $rollback -and !$rollback.HasExited) { $rollback.Kill() }
+            Stop-ScmProbeFixture $fixture
+          }
+          $pcap = Join-Path $evidence 'probe.pcapng'
+          pktmon etl2pcap (Join-Path $evidence 'probe.etl') --out $pcap
+          if ($LASTEXITCODE) { throw 'Retry DNS packet capture conversion failed' }
+          python scripts/tests/check-guard-capture.py $pcap $mac --retry
+          $captureExit = $LASTEXITCODE
+          if ($testExit -ne 0 -or $captureExit -ne 0) {
+            throw "Retry DNS regression failed (controller test=$testExit, capture=$captureExit)"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-Retry-DNS-Evidence
+          path: retry-dns-evidence/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
