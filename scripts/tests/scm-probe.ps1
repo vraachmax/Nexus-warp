@@ -18,9 +18,6 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $null = New-Item -ItemType Directory -Force $Evidence
         $null = New-VMSwitch -Name $fixture.Name -SwitchType Internal
         $fixture.Switch = $true
-        $hostNic = @(Get-VMNetworkAdapter -ManagementOS | Where-Object SwitchName -eq $fixture.Name)
-        if ($hostNic.Count -ne 1) { throw 'Expected one host adapter for the isolated switch' }
-        Set-VMNetworkAdapter -VMNetworkAdapter $hostNic[0] -StaticMacAddress '00155D7E6401'
         $nic = Get-NetAdapter -Name "vEthernet ($($fixture.Name))"
         $fixture.InterfaceIndex = $nic.ifIndex
         $null = New-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress '198.19.64.1' -PrefixLength 24
