@@ -36,7 +36,13 @@ done
 $bb ip addr add 198.19.64.2/24 dev eth0
 $bb ip addr add 198.19.64.3/24 dev eth0
 $bb ip link set eth0 up
-# Resolve the host vNIC by ARP on this internal switch; Hyper-V assigns its MAC.
+# The ULA is confined to this guest NIC. Keep the IPv4 marker available
+# even if the kernel cannot configure IPv6; the IPv6 controls then fail.
+if ! (echo 0 > /proc/sys/net/ipv6/conf/eth0/accept_dad &&
+    $bb ip -6 addr add fd23:4e58:53::2/64 dev eth0); then
+    echo 'SCM probe peer IPv6 address configuration failed' >&2
+fi
+# Resolve the host vNIC by ARP or neighbor discovery on this internal switch.
 exec /nexus-probe-peer
 INIT
 chmod +x "$work/overlay/nexus-init"

@@ -21,6 +21,9 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence, [switch]$RetryDn
         $nic = Get-NetAdapter -Name "vEthernet ($($fixture.Name))"
         $fixture.InterfaceIndex = $nic.ifIndex
         $null = New-NetIPAddress -InterfaceIndex $nic.ifIndex -IPAddress '198.19.64.1' -PrefixLength 24
+        if ($RetryDns) {
+            $null = New-NetIPAddress -InterfaceIndex $nic.ifIndex -AddressFamily IPv6 -IPAddress 'fd23:4e58:53::1' -PrefixLength 64 -PolicyStore ActiveStore
+        }
         # Scope the fixture addresses to this switch. If Windows cannot select
         # that interface, never send a test connection through the default NIC.
         foreach ($address in @('198.19.64.2', '198.19.64.3')) {
@@ -57,6 +60,10 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence, [switch]$RetryDn
         pktmon filter add $fixture.Name -i $fixture.Address.IPAddressToString -t $transport -p $capturePort | Out-Host
         if ($LASTEXITCODE) { throw 'Cannot add SCM probe capture filter' }
         $fixture.Filter = $true
+        if ($RetryDns) {
+            pktmon filter add "$($fixture.Name)-IPv6" -i 'fd23:4e58:53::2' -t UDP -p 53 | Out-Host
+            if ($LASTEXITCODE) { throw 'Cannot add isolated IPv6 DNS capture filter' }
+        }
         $nic | Select-Object Name, ifIndex, MacAddress | ConvertTo-Json |
             Out-File (Join-Path $Evidence 'isolated-interface.json') -Encoding utf8
         pktmon list --all | Out-File (Join-Path $Evidence 'components.txt') -Encoding utf8
@@ -139,7 +146,7 @@ function Stop-ScmProbeFixture($Fixture) {
     if ($Fixture.Filter) {
         $filterList = (pktmon filter list | Out-String)
         if ($LASTEXITCODE -eq 0 -and $filterList.Contains($Fixture.Name) -and
-            $filterList -notmatch "(?im)^\s*\d+\s+(?!$([regex]::Escape($Fixture.Name))\b)\S+") {
+            $filterList -notmatch "(?im)^\s*\d+\s+(?!$([regex]::Escape($Fixture.Name))(?:-IPv6)?(?=\s|$))\S+") {
             pktmon filter remove | Out-Host
             if ($LASTEXITCODE) { Write-Warning 'SCM probe capture filter cleanup failed' }
         } else { Write-Warning 'Packet Monitor filter state changed during the fixture' }

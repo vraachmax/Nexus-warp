@@ -227,7 +227,7 @@ jobs:
             & $guard clear
             if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
           }
-      - name: Verify IPv4 UDP DNS fails closed during guarded Xray replacement
+      - name: Verify isolated IPv4 and IPv6 UDP DNS during guarded Xray replacement
         shell: powershell
         run: |
           $bin = Join-Path $env:RUNNER_TEMP 'nexus-xray-fixture/native'
@@ -248,10 +248,26 @@ jobs:
           try {
             $mac = (Get-NetAdapter -InterfaceIndex $fixture.InterfaceIndex).MacAddress
             $env:NEXUS_GUARD_LIVE = '1'
+            $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 210; & '$guard' clear`"" -PassThru
+            $testArgs = @('-test.v', '-test.run=^TestGuardedReconnect$/^disconnect-in-flight$', '-test.timeout=90s')
             $env:NEXUS_GUARD_RETRY_DNS = '1'
-            $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 120; & '$guard' clear`"" -PassThru
-            & (Join-Path $bin 'protected.test.exe') '-test.v' '-test.run=^TestGuardedReconnect$/^disconnect-in-flight$' '-test.timeout=90s'
-            $testExit = $LASTEXITCODE
+            & (Join-Path $bin 'protected.test.exe') @testArgs
+            $ipv4TestExit = $LASTEXITCODE
+            if ($ipv4TestExit -eq 0) {
+              $selection = @(Find-NetRoute -RemoteIPAddress 'fd23:4e58:53::2')
+              $source = @($selection | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' })
+              $route = @($selection | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' })
+              if ($source.Count -ne 1 -or $source[0].IPAddress -ne 'fd23:4e58:53::1' -or
+                  $source[0].InterfaceIndex -ne $fixture.InterfaceIndex -or $route.Count -ne 1 -or
+                  $route[0].InterfaceIndex -ne $fixture.InterfaceIndex -or $route[0].NextHop -ne '::' -or
+                  $route[0].DestinationPrefix -ne 'fd23:4e58:53::/64') {
+                throw 'Expected on-link IPv6 DNS route and source on the isolated fixture interface'
+              }
+              $env:NEXUS_GUARD_RETRY_DNS6_IFINDEX = [string]$source[0].InterfaceIndex
+              $env:NEXUS_GUARD_RETRY_DNS = '6'
+              & (Join-Path $bin 'protected.test.exe') @testArgs
+              $ipv6TestExit = $LASTEXITCODE
+            }
           } finally {
             & $guard clear
             if ($LASTEXITCODE -eq 0 -and $rollback -and !$rollback.HasExited) { $rollback.Kill() }
@@ -261,9 +277,11 @@ jobs:
           pktmon etl2pcap (Join-Path $evidence 'probe.etl') --out $pcap
           if ($LASTEXITCODE) { throw 'Retry DNS packet capture conversion failed' }
           python scripts/tests/check-guard-capture.py $pcap $mac --retry
-          $captureExit = $LASTEXITCODE
-          if ($testExit -ne 0 -or $captureExit -ne 0) {
-            throw "Retry DNS regression failed (controller test=$testExit, capture=$captureExit)"
+          $ipv4CaptureExit = $LASTEXITCODE
+          python scripts/tests/check-guard-capture.py $pcap $mac --retry6 (Join-Path $evidence 'peer-boot.txt')
+          $ipv6CaptureExit = $LASTEXITCODE
+          if ($ipv4TestExit -ne 0 -or $ipv6TestExit -ne 0 -or $ipv4CaptureExit -ne 0 -or $ipv6CaptureExit -ne 0) {
+            throw "Retry DNS regression failed (IPv4 controller=$ipv4TestExit capture=$ipv4CaptureExit; IPv6 controller=$ipv6TestExit capture/peer=$ipv6CaptureExit)"
           }
       - uses: actions/upload-artifact@v4
         if: always()

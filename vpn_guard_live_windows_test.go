@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -253,18 +254,32 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 	}
 	var retryDNS net.Conn
 	var openRetryDNS func(string) net.Conn
-	if retryScenario == "disconnect-in-flight" && os.Getenv("NEXUS_GUARD_RETRY_DNS") == "1" {
-		dial := physicalDNSDialer(t, net.IPv4(198, 19, 64, 1), false)
+	dnsMode := os.Getenv("NEXUS_GUARD_RETRY_DNS")
+	dnsFamily, dnsMarker := "IPv4", "retry"
+	if retryScenario == "disconnect-in-flight" && (dnsMode == "1" || dnsMode == "6") {
+		var dial net.Dialer
+		network, resolver := "udp4", "198.19.64.2:53"
+		if dnsMode == "6" {
+			index, err := strconv.Atoi(os.Getenv("NEXUS_GUARD_RETRY_DNS6_IFINDEX"))
+			if err != nil || index <= 0 {
+				t.Fatal("missing isolated IPv6 interface index")
+			}
+			dial = retryIPv6DNSDialer(t, index)
+			network, resolver = "udp6", "[fd23:4e58:53::2]:53"
+			dnsFamily, dnsMarker = "IPv6", "retry6"
+		} else {
+			dial = physicalDNSDialer(t, net.IPv4(198, 19, 64, 1), false)
+		}
 		openRetryDNS = func(phase string) net.Conn {
-			c, err := dial.Dial("udp4", "198.19.64.2:53")
+			c, err := dial.Dial(network, resolver)
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { c.Close() })
-			if err := exchangeGuardDNS(c, false, "retry-"+phase); err != nil {
-				t.Fatalf("IPv4 UDP DNS %s control: %v", phase, err)
+			if err := exchangeGuardDNS(c, false, dnsMarker+"-"+phase); err != nil {
+				t.Fatalf("%s UDP DNS %s control: %v", dnsFamily, phase, err)
 			}
-			t.Logf("IPv4 UDP DNS %s control: matching synthetic reply", phase)
+			t.Logf("%s UDP DNS %s control: matching synthetic reply", dnsFamily, phase)
 			return c
 		}
 		retryDNS = openRetryDNS("before")
@@ -288,12 +303,12 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		if (retryScenario == "disconnect-in-flight" || retryScenario == "pipe-status-disconnect") && s.reconnect == nil && err == nil {
 			if retryDNS != nil {
 				// This callback runs before the replacement can bind permits.
-				err := exchangeGuardDNS(retryDNS, false, "retry-during")
+				err := exchangeGuardDNS(retryDNS, false, dnsMarker+"-during")
 				var socketErr *net.OpError
 				if !errors.As(err, &socketErr) {
-					t.Errorf("IPv4 UDP DNS during retry: expected socket denial or timeout, got %v", err)
+					t.Errorf("%s UDP DNS during retry: expected socket denial or timeout, got %v", dnsFamily, err)
 				} else {
-					t.Logf("IPv4 UDP DNS during retry, socket result: %v", err)
+					t.Logf("%s UDP DNS during retry, socket result: %v", dnsFamily, err)
 				}
 				if ctx.Err() != nil || checkReconnectBase() != nil {
 					unexpectedPolicy.Store(true)

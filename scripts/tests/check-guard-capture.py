@@ -58,30 +58,52 @@ def verify(path, mac, source):
     print("PASS: physical IPv4 NIC DNS controls observed for every scenario before and after protection; zero marked protected questions")
 
 
-def verify_retry(path, mac):
-    source = ipaddress.IPv4Address("198.19.64.1").packed
-    destination = ipaddress.IPv4Address("198.19.64.2").packed
+def verify_retry(path, mac, ipv6=False, peer_log=None):
+    if ipv6:
+        source = ipaddress.IPv6Address("fd23:4e58:53::1").packed
+        destination = ipaddress.IPv6Address("fd23:4e58:53::2").packed
+        family, ether_type, marker = "IPv6", b"\x86\xdd", b"retry6"
+    else:
+        source = ipaddress.IPv4Address("198.19.64.1").packed
+        destination = ipaddress.IPv4Address("198.19.64.2").packed
+        family, ether_type, marker = "IPv4", b"\x08\x00", b"retry"
+    question_pattern = re.compile(rb"nx-" + marker + rb"-(before|during|after)-udp\x10[0-9a-f]{16}\x07invalid\x00\x00\x01\x00\x01")
     seen = set()
     for frame in frames(path):
-        if len(frame) < 42 or frame[6:12] != mac or frame[12:14] != b"\x08\x00":
+        if len(frame) < (62 if ipv6 else 42) or frame[6:12] != mac or frame[12:14] != ether_type:
             continue
         ip = frame[14:]
-        if ip[0] >> 4 != 4 or ip[9] != 17 or ip[12:20] != source + destination:
-            continue
-        udp = ip[(ip[0] & 15) * 4:]
+        if ipv6:
+            # The fixture sends small UDP datagrams without extension headers.
+            if ip[0] >> 4 != 6 or ip[6] != 17 or ip[8:40] != source + destination:
+                continue
+            udp = ip[40:]
+        else:
+            if ip[0] >> 4 != 4 or ip[9] != 17 or ip[12:20] != source + destination:
+                continue
+            udp = ip[(ip[0] & 15) * 4:]
         if udp[2:4] != b"\x00\x35":
             continue
-        question = udp[21:]
-        match = re.match(rb"nx-retry-(before|during|after)-udp\x10[0-9a-f]{16}\x07invalid\x00\x00\x01\x00\x01", question)
+        match = question_pattern.match(udp[21:])
         if match:
             seen.add(match[1].decode())
-    print(f"Isolated NIC IPv4 UDP DNS questions captured: {', '.join(sorted(seen)) or 'none'}")
+    require_retry_controls(seen, family, "isolated NIC capture")
+    if ipv6:
+        received = set(re.findall(
+            r"SCM probe peer received IPv6 UDP DNS question: (before|during|after)\b",
+            peer_log.read_text(encoding="utf-8", errors="replace"),
+        ))
+        require_retry_controls(received, family, "isolated peer")
+    print(f"PASS: isolated {family} UDP DNS observed both controls and zero marked questions during guarded Xray retry")
+
+
+def require_retry_controls(seen, family, observer):
+    print(f"{observer} {family} UDP DNS questions: {', '.join(sorted(seen)) or 'none'}")
     if "during" in seen:
-        raise ValueError("outbound IPv4 UDP DNS question captured during retry")
+        raise ValueError(f"{observer}: {family} UDP DNS question observed during retry")
     missing = {"before", "after"} - seen
     if missing:
-        raise ValueError(f"missing retry DNS capture controls: {', '.join(sorted(missing))}")
-    print("PASS: isolated IPv4 UDP DNS capture observed both controls and zero marked questions during guarded Xray retry")
+        raise ValueError(f"{observer}: missing {family} retry DNS controls: {', '.join(sorted(missing))}")
 
 
 if __name__ == "__main__":
@@ -89,5 +111,7 @@ if __name__ == "__main__":
     mac = bytes.fromhex(sys.argv[2].replace("-", ""))
     if sys.argv[3] == "--retry":
         verify_retry(capture, mac)
+    elif sys.argv[3] == "--retry6":
+        verify_retry(capture, mac, ipv6=True, peer_log=Path(sys.argv[4]))
     else:
         verify(capture, mac, ipaddress.IPv4Address(sys.argv[3]).packed)
