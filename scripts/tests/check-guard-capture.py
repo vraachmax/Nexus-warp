@@ -76,8 +76,12 @@ def verify_retry(path, mac):
         if match:
             seen.add(match[1].decode())
     print(f"Isolated NIC IPv4 UDP DNS questions captured: {', '.join(sorted(seen)) or 'none'}")
-    if "during" in seen or not {"before", "after"} <= seen:
-        raise ValueError("expected both outbound control questions and no marked question during retry")
+    if "during" in seen:
+        raise ValueError("outbound IPv4 UDP DNS question captured during retry")
+    missing = {"before", "after"} - seen
+    if missing:
+        raise ValueError(f"missing retry DNS capture controls: {', '.join(sorted(missing))}")
+    print("PASS: isolated IPv4 UDP DNS capture observed both controls and zero marked questions during guarded Xray retry")
 
 
 if __name__ == "__main__":

@@ -68,9 +68,19 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence, [switch]$RetryDn
         # Boot readiness is separate from the timed protected probes.
         $deadline = [DateTime]::UtcNow.AddSeconds(50)
         $lastBootProbe = 'not-attempted'
+        $ready = $false
         do {
-            $route = Find-NetRoute -RemoteIPAddress $fixture.Address.IPAddressToString |
-                Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' } | Select-Object -First 1
+            try {
+                $route = Find-NetRoute -RemoteIPAddress $fixture.Address.IPAddressToString -ErrorAction Stop |
+                    Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' } | Select-Object -First 1
+            } catch {
+                if ($_.FullyQualifiedErrorId -ne 'Windows System Error 1232,Find-NetRoute') { throw }
+                # The isolated NIC may still be coming up. Never probe until
+                # Windows selects it, and keep the original readiness deadline.
+                $lastBootProbe = 'Find-NetRoute: Windows System Error 1232'
+                Start-Sleep -Milliseconds 250
+                continue
+            }
             if ($route.InterfaceIndex -ne $fixture.InterfaceIndex) {
                 $lastBootProbe = 'route does not use isolated interface'
                 Start-Sleep -Milliseconds 250
@@ -103,11 +113,11 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence, [switch]$RetryDn
             Get-NetAdapter -InterfaceIndex $fixture.InterfaceIndex | Out-Host
             Get-NetIPAddress -InterfaceIndex $fixture.InterfaceIndex -AddressFamily IPv4 | Out-Host
             Get-NetRoute -InterfaceIndex $fixture.InterfaceIndex -AddressFamily IPv4 | Out-Host
-            Find-NetRoute -RemoteIPAddress $fixture.Address.IPAddressToString | Out-Host
             Get-NetNeighbor -InterfaceIndex $fixture.InterfaceIndex -IPAddress $fixture.Address.IPAddressToString -ErrorAction SilentlyContinue | Out-Host
             throw "Isolated SCM TCP peer did not return marker. Last probe: $lastBootProbe"
         }
 
+        Write-Host "Isolated SCM probe fixture ready: HTTP marker received on interface $($fixture.InterfaceIndex)"
         return $fixture
     } catch {
         Stop-ScmProbeFixture $fixture
