@@ -121,7 +121,7 @@ jobs:
       - name: Build isolated TCP peer ISO
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends linux-image-virtual initramfs-tools busybox-static grub-pc-bin xorriso cpio
+          sudo apt-get install -y --no-install-recommends linux-image-virtual initramfs-tools busybox-static grub-pc-bin xorriso mtools cpio
           sudo bash scripts/tests/build-scm-probe-iso.sh "$RUNNER_TEMP/nexus-scm-probe.iso"
       - uses: actions/upload-artifact@v4
         with:

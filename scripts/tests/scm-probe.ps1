@@ -29,7 +29,18 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $deadline = [DateTime]::UtcNow.AddSeconds(50)
         do {
             $client = [Net.Sockets.TcpClient]::new()
-            try { $ready = $client.ConnectAsync($fixture.Address, $fixture.Port).Wait(500) -and $client.Connected }
+            try {
+                $ready = $false
+                if ($client.ConnectAsync($fixture.Address, $fixture.Port).Wait(500) -and $client.Connected) {
+                    $stream = $client.GetStream()
+                    $stream.ReadTimeout = 1000
+                    $request = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.0`r`n`r`n")
+                    $stream.Write($request, 0, $request.Length)
+                    $reader = [IO.StreamReader]::new($stream)
+                    try { $ready = $reader.ReadToEnd().Contains('NEXUS-SCM-PROBE') }
+                    finally { $reader.Dispose() }
+                }
+            }
             catch { $ready = $false }
             finally { $client.Dispose() }
             if ($ready) { break }
@@ -38,7 +49,7 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         if (!$ready) { throw 'Isolated SCM TCP peer did not boot' }
 
         $filterList = (pktmon filter list | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $filterList -notmatch '(?i)no (?:packet )?filters') {
+        if ($LASTEXITCODE -ne 0 -or $filterList -notmatch '(?i)no (?:packet )?filters|filter list is empty') {
             throw 'Expected no existing Packet Monitor filters on the disposable runner'
         }
         pktmon filter add $fixture.Name -i $fixture.Address.IPAddressToString -t TCP -p $fixture.Port | Out-Host

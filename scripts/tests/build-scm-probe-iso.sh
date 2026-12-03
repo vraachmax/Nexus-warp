@@ -45,5 +45,5 @@ menuentry 'NEXUS isolated SCM probe' {
     initrd /boot/initrd
 }
 GRUB
-grub-mkrescue -o "$output" "$work/iso"
+grub-mkrescue -d /usr/lib/grub/i386-pc -o "$output" "$work/iso"
 chmod a+r "$output"
