@@ -234,6 +234,21 @@ func launchTunLocked(ctx context.Context,root,owner,id,label string,node map[str
  _ = stopTunLocked(s,"")
  return readinessError
 }
+func readTunState(owner string) map[string]any {
+ for {
+  if tunMu.TryLock() {
+   defer tunMu.Unlock()
+   return tunStateLocked(owner)
+  }
+  if status:=reconnectStatus(owner);status!=nil {
+   return status
+  }
+  // An exiting core can publish a retry while state waits for the lock.
+  // Recheck the snapshot instead of queuing behind the replacement.
+  time.Sleep(10*time.Millisecond)
+ }
+}
+
 func tunStateLocked(owner string)map[string]any{
  state:=map[string]any{"active":false,"adapter":tunAdapterUp(),"verifiedRouting":false,"killSwitch":false,"recoveryPending":recoveryPending,"notice":tunNotice}
  if recoveryNotice!=""&&currentTun==nil{state["notice"]=recoveryNotice}
@@ -280,7 +295,10 @@ func(a *api) vpnTun(w http.ResponseWriter,r *http.Request){
  if owner==""||a.service==nil||!controllerServiceMode{fail(w,403,errors.New("TUN доступен только в авторизованной службе"));return}
  var body struct{Action,SourceID,NodeID string;Consent bool}
  if decode(w,r,&body)!=nil{fail(w,400,errors.New("Неверный запрос TUN"));return}
- if body.Action=="state"{tunMu.Lock();defer tunMu.Unlock();send(w,200,tunStateLocked(owner));return}
+ if body.Action=="state"{
+  send(w,200,readTunState(owner))
+  return
+ }
  if !body.Consent{fail(w,403,errors.New("Подтвердите сетевую операцию"));return}
  if body.Action!="connect-protected"&&body.Action!="connect"&&body.Action!="disconnect"&&body.Action!="validate"&&body.Action!="validate-xray"&&body.Action!="validate-auto"{fail(w,400,errors.New("Неизвестная операция TUN"));return}
  if body.Action=="disconnect" {

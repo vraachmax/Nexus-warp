@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,10 +27,34 @@ type tunReconnectAttempt struct {
 // tunMu protects the queued attempt and the existing tunnel lifecycle.
 var pendingTunReconnect *tunReconnectAttempt
 
+// Published before the worker can acquire tunMu. Status reads only the
+// immutable owner and cannot be delayed by probing, cleanup or the WFP bind.
+var tunReconnectStatus atomic.Pointer[tunReconnectAttempt]
+
+func reconnectStatus(owner string) map[string]any {
+	attempt := tunReconnectStatus.Load()
+	if attempt == nil {
+		return nil
+	}
+	state := map[string]any{
+		"active": false, "adapter": false, "verifiedRouting": false, "killSwitch": false,
+		"recoveryPending": true,
+	}
+	if attempt.session.owner == owner {
+		state["reconnecting"] = true
+		state["notice"] = "Защищённое подключение восстанавливается."
+	} else {
+		state["occupied"] = true
+		state["notice"] = "VPN занят другим авторизованным аккаунтом."
+	}
+	return state
+}
+
 func cancelTunReconnectLocked(owner string) {
 	if attempt := pendingTunReconnect; attempt != nil && (owner == "" || owner == attempt.session.owner) {
 		cancelOwnerTunReconnect(attempt.session.owner)
 		pendingTunReconnect = nil
+		tunReconnectStatus.CompareAndSwap(attempt, nil)
 	}
 }
 
@@ -102,6 +127,7 @@ func scheduleTunReconnectLocked(s *tunSession) {
 	tunReconnectControl.attempt = attempt
 	tunReconnectControl.Unlock()
 	pendingTunReconnect = attempt
+	tunReconnectStatus.Store(attempt)
 	recoveryNotice = reconnectScheduledNotice
 	go func() {
 		time.Sleep(guardedReconnectDelay)
@@ -112,6 +138,7 @@ func scheduleTunReconnectLocked(s *tunSession) {
 }
 
 func startTunReconnectLocked(attempt *tunReconnectAttempt) {
+	defer tunReconnectStatus.CompareAndSwap(attempt, nil)
 	defer func() {
 		tunReconnectControl.Lock()
 		defer tunReconnectControl.Unlock()

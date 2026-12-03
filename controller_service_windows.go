@@ -45,7 +45,7 @@ func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
  recoverTun(a.Root)
  if recoveryNotice!=""{logger.Print(recoveryNotice)}
  // Create the first pipe before reporting readiness. An existing pipe is a failure.
- first,err:=newControllerPipe(true)
+ first,err:=newControllerPipe(pipeName,true)
  if err!=nil{logger.Print("IPC initialization failed");return false,3}
  done:=make(chan error,1)
  go func(){done<-serveControllerPipe(&api{service:a},first,logger)}()
@@ -66,8 +66,8 @@ func (controllerHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
   }
  }
 }
-func newControllerPipe(first bool)(windows.Handle,error){
- name,_:=windows.UTF16PtrFromString(pipeName)
+func newControllerPipe(path string,first bool)(windows.Handle,error){
+ name,_:=windows.UTF16PtrFromString(path)
  sd,err:=windows.SecurityDescriptorFromString("D:P(A;;GA;;;SY)(A;;GA;;;BA)")
  if err!=nil{return 0,err}
  sa:=windows.SecurityAttributes{Length:uint32(unsafe.Sizeof(windows.SecurityAttributes{})),SecurityDescriptor:sd}
@@ -97,21 +97,27 @@ func serveControllerPipe(a *api,h windows.Handle,logger *log.Logger) error {
  if f==nil {windows.CloseHandle(h);return errors.New("pipe unavailable")}
  defer f.Close()
  for {
-  result,_,e:=connectPipe.Call(uintptr(h),0)
-  if result==0 && e!=syscall.Errno(535) {return e}
-  req,err:=readControllerRequest(f)
-  response:=controllerError(400,"Неверный запрос IPC")
-  if err==nil {
-   if req.Path=="api/vpn-catalog" || req.Path=="api/vpn-tun" {owner,e:=pipeCatalogOwner(h);if e!=nil {response=controllerError(403,"Не удалось определить владельца каталога")} else {response=controllerDispatchScoped(a,req,owner)}} else {response=controllerDispatch(a,req)}
-  }
-  // The response frame is drained before disconnect; keep the first handle
-  // alive to prevent name squatting and a gap between consecutive clients.
-  if json.NewEncoder(f).Encode(response)==nil { _=windows.FlushFileBuffers(h) }
-  if response.Status>=400 {logger.Printf("request completed with status %d",response.Status)}
-  result,_,e=disconnectPipe.Call(uintptr(h))
-  if result==0 && e!=syscall.Errno(233) {return e} // ERROR_PIPE_NOT_CONNECTED
+  if err:=serveControllerPipeRequest(a,h,f,logger);err!=nil{return err}
  }
 }
+
+func serveControllerPipeRequest(a *api,h windows.Handle,f *os.File,logger *log.Logger) error {
+ result,_,e:=connectPipe.Call(uintptr(h),0)
+ if result==0 && e!=syscall.Errno(535) {return e}
+ req,err:=readControllerRequest(f)
+ response:=controllerError(400,"Неверный запрос IPC")
+ if err==nil {
+  if req.Path=="api/vpn-catalog" || req.Path=="api/vpn-tun" {owner,e:=pipeCatalogOwner(h);if e!=nil {response=controllerError(403,"Не удалось определить владельца каталога")} else {response=controllerDispatchScoped(a,req,owner)}} else {response=controllerDispatch(a,req)}
+ }
+ // The response frame is drained before disconnect; keep the first handle
+ // alive to prevent name squatting and a gap between consecutive clients.
+ if json.NewEncoder(f).Encode(response)==nil { _=windows.FlushFileBuffers(h) }
+ if response.Status>=400 {logger.Printf("request completed with status %d",response.Status)}
+ result,_,e=disconnectPipe.Call(uintptr(h))
+ if result==0 && e!=syscall.Errno(233) {return e} // ERROR_PIPE_NOT_CONNECTED
+ return nil
+}
+
 func waitService(s *mgr.Service,want svc.State)error{
  for i:=0;i<60;i++{
   state,err:=s.Query();if err!=nil{return err}

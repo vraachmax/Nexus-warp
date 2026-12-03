@@ -25,6 +25,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // Opt-in only on a disposable Windows VM. Use the same probe implementation and
@@ -42,7 +44,7 @@ func TestGuardedReconnect(t *testing.T) {
 	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
 		t.Skip("requires disposable Windows runner")
 	}
-	for _, scenario := range []string{"success", "unavailable", "disconnect", "disconnect-in-flight", "disconnect-at-start"} {
+	for _, scenario := range []string{"success", "unavailable", "disconnect", "disconnect-in-flight", "disconnect-at-start", "pipe-status-disconnect"} {
 		t.Run(scenario, func(t *testing.T) { checkProtectedRoundTrip(t, "xray", false, scenario) })
 	}
 }
@@ -256,27 +258,38 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 			}
 		}
 		delay, err := probeTunURL(ctx, s, "https://"+target.String()+"/health")
-		if retryScenario == "disconnect-in-flight" && s.reconnect == nil && err == nil {
+		if (retryScenario == "disconnect-in-flight" || retryScenario == "pipe-status-disconnect") && s.reconnect == nil && err == nil {
 			probeReady <- struct{}{}
 			<-ctx.Done()
+			if retryScenario == "pipe-status-disconnect" && checkReconnectBase() != nil {
+				unexpectedPolicy.Store(true)
+			}
 			probeCancelled <- ctx.Err()
 			// Deliver the successful probe even after cancellation to verify
 			// that a late success cannot authorize the replacement.
 		}
 		return delay, err
 	}
+	owner := "owner"
+	if retryScenario == "pipe-status-disconnect" {
+		user, err := windows.GetCurrentProcessToken().GetTokenUser()
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner = user.User.Sid.String()
+	}
 	tunMu.Lock()
-	err = launchTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, engine, probe, nil, retryScenario != "")
+	err = launchTunLocked(ctx, catalogOwnerRoot(recoveryRoot, owner), owner, "test", "test", node, false, true, engine, probe, nil, retryScenario != "")
 	s := currentTun
 	tunMu.Unlock()
 	defer func() {
 		tunMu.Lock()
 		defer tunMu.Unlock()
-		cancelTunReconnectLocked("owner")
+		cancelTunReconnectLocked(owner)
 		if currentTun != nil {
-			_ = stopTunLocked(currentTun, "owner")
+			_ = stopTunLocked(currentTun, owner)
 		}
-		recoverTunFor(recoveryRoot, "owner")
+		recoverTunFor(recoveryRoot, owner)
 		if recoveryPending {
 			t.Error(recoveryNotice)
 		}
@@ -290,6 +303,8 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryS
 		}
 		if retryScenario == "disconnect-in-flight" {
 			checkDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
+		} else if retryScenario == "pipe-status-disconnect" {
+			checkPipeDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
 		} else if retryScenario == "disconnect-at-start" {
 			checkDisconnectAtReplacementStart(t, s)
 		} else {
