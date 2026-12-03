@@ -15,12 +15,12 @@ printf 'MODULES=list\n' > "$work/config/conf.d/nexus-probe"
 printf '\nhv_vmbus\nhv_netvsc\n' >> "$work/config/modules"
 mkinitramfs -d "$work/config" -o "$work/iso/boot/initrd" "$version"
 cp "/boot/$kernel" "$work/iso/boot/linux"
-cp /bin/busybox "$work/overlay/nexus-busybox"
+cp /bin/busybox "$work/overlay/busybox"
 install -m 755 "$peer" "$work/overlay/nexus-probe-peer"
 cat > "$work/overlay/nexus-init" <<'INIT'
-#!/nexus-busybox sh
+#!/busybox sh
 set -eux
-bb=/nexus-busybox
+bb=/busybox
 export PATH=/bin:/sbin
 $bb mount -t proc proc /proc
 $bb mount -t sysfs sysfs /sys
@@ -38,7 +38,7 @@ $bb ip link set eth0 up
 exec /nexus-probe-peer
 INIT
 chmod +x "$work/overlay/nexus-init"
-(cd "$work/overlay" && printf '%s\n' nexus-init nexus-busybox nexus-probe-peer | cpio --quiet -o -H newc | gzip) >> "$work/iso/boot/initrd"
+(cd "$work/overlay" && printf '%s\n' nexus-init busybox nexus-probe-peer | cpio --quiet -o -H newc | gzip) >> "$work/iso/boot/initrd"
 cat > "$work/iso/boot/grub/grub.cfg" <<'GRUB'
 serial --unit=0 --speed=115200
 terminal_output serial console
