@@ -34,8 +34,12 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $fixture.SerialLog = [IO.File]::Create((Join-Path $Evidence 'peer-boot.txt'))
         $fixture.SerialCopy = $fixture.Serial.CopyToAsync($fixture.SerialLog)
         $filterList = (pktmon filter list | Out-String)
-        if ($LASTEXITCODE -ne 0 -or $filterList -notmatch '(?i)no (?:packet )?filters|filter list is empty') {
-            throw 'Expected no existing Packet Monitor filters on the disposable runner'
+        $filterExit = $LASTEXITCODE
+        $filterList | Out-File (Join-Path $Evidence 'initial-filters.txt') -Encoding utf8
+        $emptyFilters = [string]::IsNullOrWhiteSpace($filterList) -or
+            $filterList.Trim() -match '(?i)^(?:no (?:packet )?filters(?: (?:are )?(?:configured|present|registered|found))?\.?|filter list is empty\.?|(?:packet )?filters:\s*(?:none|0))$'
+        if ($filterExit -ne 0 -or !$emptyFilters) {
+            throw "Expected no existing Packet Monitor filters (exit $filterExit): $($filterList.Trim())"
         }
         pktmon filter add $fixture.Name -i $fixture.Address.IPAddressToString -t TCP -p $fixture.Port | Out-Host
         if ($LASTEXITCODE) { throw 'Cannot add SCM probe capture filter' }
