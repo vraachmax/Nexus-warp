@@ -3,6 +3,7 @@
 set -euo pipefail
 
 output=$1
+peer=$2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 kernel=$(find /boot -maxdepth 1 -name 'vmlinuz-*-generic' -printf '%f\n' | sort -V | tail -1)
@@ -15,7 +16,7 @@ printf '\nhv_vmbus\nhv_netvsc\n' >> "$work/config/modules"
 mkinitramfs -d "$work/config" -o "$work/iso/boot/initrd" "$version"
 cp "/boot/$kernel" "$work/iso/boot/linux"
 cp /bin/busybox "$work/overlay/nexus-busybox"
-CGO_ENABLED=0 go build -o "$work/overlay/nexus-probe-peer" scripts/tests/scm-probe-peer.go
+install -m 755 "$peer" "$work/overlay/nexus-probe-peer"
 cat > "$work/overlay/nexus-init" <<'INIT'
 #!/nexus-busybox sh
 set -eux

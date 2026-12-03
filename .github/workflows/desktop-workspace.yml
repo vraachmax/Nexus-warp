@@ -116,16 +116,22 @@ jobs:
           if-no-files-found: error
   scm-probe-fixture:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Build isolated TCP peer ISO
+      - name: Build static TCP peer
+        env:
+          CGO_ENABLED: '0'
+        run: go build -o "$RUNNER_TEMP/nexus-scm-peer" scripts/tests/scm-probe-peer.go
+      - name: Install fixture ISO tools
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends linux-image-virtual initramfs-tools busybox-static grub-pc-bin xorriso mtools cpio
-          sudo env PATH="$PATH" bash scripts/tests/build-scm-probe-iso.sh "$RUNNER_TEMP/nexus-scm-probe.iso"
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends linux-image-virtual initramfs-tools busybox-static grub-pc-bin xorriso mtools cpio
+      - name: Build isolated TCP peer ISO
+        run: sudo bash scripts/tests/build-scm-probe-iso.sh "$RUNNER_TEMP/nexus-scm-probe.iso" "$RUNNER_TEMP/nexus-scm-peer"
       - uses: actions/upload-artifact@v4
         with:
           name: nexus-scm-probe-fixture
