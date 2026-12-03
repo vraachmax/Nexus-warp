@@ -6,6 +6,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"time"
 )
@@ -18,5 +19,15 @@ func main() {
 			fmt.Fprintln(w, "NEXUS-SCM-PROBE")
 		}),
 	}
-	log.Fatal(s.ListenAndServe())
+	listener, err := net.Listen("tcp4", s.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	s.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			log.Print("SCM probe peer accepted TCP")
+		}
+	}
+	log.Print("SCM probe peer listening")
+	log.Fatal(s.Serve(listener))
 }

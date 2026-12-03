@@ -33,29 +33,6 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         $fixture.Serial.Connect(5000)
         $fixture.SerialLog = [IO.File]::Create((Join-Path $Evidence 'peer-boot.txt'))
         $fixture.SerialCopy = $fixture.Serial.CopyToAsync($fixture.SerialLog)
-        # Boot readiness is separate from the timed protected probes.
-        $deadline = [DateTime]::UtcNow.AddSeconds(50)
-        do {
-            $client = [Net.Sockets.TcpClient]::new()
-            try {
-                $ready = $false
-                if ($client.ConnectAsync($fixture.Address, $fixture.Port).Wait(500) -and $client.Connected) {
-                    $stream = $client.GetStream()
-                    $stream.ReadTimeout = 1000
-                    $request = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.0`r`n`r`n")
-                    $stream.Write($request, 0, $request.Length)
-                    $reader = [IO.StreamReader]::new($stream)
-                    try { $ready = $reader.ReadToEnd().Contains('NEXUS-SCM-PROBE') }
-                    finally { $reader.Dispose() }
-                }
-            }
-            catch { $ready = $false }
-            finally { $client.Dispose() }
-            if ($ready) { break }
-            Start-Sleep -Milliseconds 250
-        } while ([DateTime]::UtcNow -lt $deadline)
-        if (!$ready) { throw 'Isolated SCM TCP peer did not boot' }
-
         $filterList = (pktmon filter list | Out-String)
         if ($LASTEXITCODE -ne 0 -or $filterList -notmatch '(?i)no (?:packet )?filters|filter list is empty') {
             throw 'Expected no existing Packet Monitor filters on the disposable runner'
@@ -69,6 +46,41 @@ function Start-ScmProbeFixture([string]$Iso, [string]$Evidence) {
         pktmon start --capture --comp nics --pkt-size 128 --file-name (Join-Path $Evidence 'probe.etl') | Out-Host
         if ($LASTEXITCODE) { throw 'Cannot start SCM probe capture' }
         $fixture.Capture = $true
+        $switchName = (Get-VMNetworkAdapter -VMName $fixture.Name).SwitchName
+        if ($switchName -ne $fixture.Name) { throw 'Guest NIC is not on the isolated switch' }
+        # Boot readiness is separate from the timed protected probes.
+        $deadline = [DateTime]::UtcNow.AddSeconds(50)
+        $lastBootProbe = 'not-attempted'
+        do {
+            $client = [Net.Sockets.TcpClient]::new()
+            try {
+                $ready = $false
+                $lastBootProbe = 'connect-timeout'
+                if ($client.ConnectAsync($fixture.Address, $fixture.Port).Wait(500) -and $client.Connected) {
+                    $lastBootProbe = 'connected-without-marker'
+                    $stream = $client.GetStream()
+                    $stream.ReadTimeout = 1000
+                    $request = [Text.Encoding]::ASCII.GetBytes("GET / HTTP/1.0`r`n`r`n")
+                    $stream.Write($request, 0, $request.Length)
+                    $reader = [IO.StreamReader]::new($stream)
+                    try { $ready = $reader.ReadToEnd().Contains('NEXUS-SCM-PROBE') }
+                    finally { $reader.Dispose() }
+                }
+            }
+            catch {
+                $ready = $false
+                $lastBootProbe = $_.Exception.GetBaseException().Message
+            }
+            finally { $client.Dispose() }
+            if ($ready) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        if (!$ready) {
+            Find-NetRoute -RemoteIPAddress $fixture.Address.IPAddressToString | Out-Host
+            Get-NetNeighbor -InterfaceIndex $fixture.InterfaceIndex -IPAddress $fixture.Address.IPAddressToString -ErrorAction SilentlyContinue | Out-Host
+            throw "Isolated SCM TCP peer did not return marker. Last probe: $lastBootProbe"
+        }
+
         return $fixture
     } catch {
         Stop-ScmProbeFixture $fixture
@@ -107,7 +119,7 @@ function Stop-ScmProbeFixture($Fixture) {
     if ($Fixture.SerialLog) {
         $Fixture.SerialLog.Dispose()
         $bootLog = Join-Path $Fixture.Evidence 'peer-boot.txt'
-        Select-String -Path $bootLog -Pattern 'nexus-|not found|No such file|failed|Error|panic|modprobe|busybox' |
+        Select-String -Path $bootLog -Pattern 'nexus-|not found|No such file|failed|Error|panic|modprobe|busybox|SCM probe peer' |
             Select-Object -Last 25 | Out-Host
     }
     if ($Fixture.Switch) { Remove-VMSwitch -Name $Fixture.Name -Force -ErrorAction Continue }
