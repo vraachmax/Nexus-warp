@@ -171,10 +171,10 @@ internal sealed class ControllerTransport : IDisposable
         }
     }
 
-    public async Task<JsonElement> Request(string path, HttpMethod method, object? body = null)
+    public async Task<JsonElement> Request(string path, HttpMethod method, object? body = null, TimeSpan? wait = null)
     {
         if (!IsAuthorized) throw new InvalidOperationException("Разрешите управление системной службой.");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(47));
+        using var timeout = new CancellationTokenSource(wait ?? TimeSpan.FromMinutes(47));
         await serial.WaitAsync(timeout.Token);
         try
         {

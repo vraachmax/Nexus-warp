@@ -23,6 +23,8 @@ jobs:
         run: python scripts/tests/check-native-design.py
       - name: Compile native WPF client
         run: dotnet build native/Nexus.Desktop.csproj -c Release
+      - name: Test ordinary VPN UI state and safe retry
+        run: dotnet run --project scripts/tests/native-vpn-state/NativeVpnState.csproj -c Release
       - name: Test Windows credential storage and controller
         run: go test -v . ./internal/vpnhub ./internal/nexuscrypt
       - name: Build and test independent persistent WFP fixture
