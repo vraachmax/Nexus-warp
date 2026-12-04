@@ -5,6 +5,54 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
     throw 'Installed VPN Hub test requires an interactive disposable GitHub Windows runner'
 }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class VpnHubDialogs {
+    private delegate bool EnumCallback(IntPtr hwnd, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumCallback callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flag);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int maximum);
+
+    public sealed class WindowInfo {
+        public IntPtr Handle;
+        public bool Owned;
+        public bool OnAppThread;
+        public bool Visible;
+        public bool Dialog;
+    }
+
+    public static WindowInfo[] Inspect(IntPtr main, uint pid) {
+        var windows = new List<WindowInfo>();
+        uint mainPid;
+        uint mainThread = GetWindowThreadProcessId(main, out mainPid);
+        if (mainPid != pid || mainThread == 0) return windows.ToArray();
+        EnumWindows((hwnd, data) => {
+            uint actual;
+            uint thread = GetWindowThreadProcessId(hwnd, out actual);
+            if (actual != pid || hwnd == main) return true;
+            IntPtr rootOwner = GetAncestor(hwnd, 3);
+            uint ownerPid;
+            GetWindowThreadProcessId(rootOwner, out ownerPid);
+            var name = new StringBuilder(128);
+            GetClassName(hwnd, name, name.Capacity);
+            windows.Add(new WindowInfo {
+                Handle = hwnd, Owned = rootOwner == main,
+                OnAppThread = thread == mainThread && ownerPid == pid,
+                Visible = IsWindowVisible(hwnd), Dialog = name.ToString() == "#32770"
+            });
+            return windows.Count < 24;
+        }, IntPtr.Zero);
+        return windows.ToArray();
+    }
+}
+'@
 $driver = Join-Path $env:ProgramFiles 'WireGuard'
 if ((Test-Path -LiteralPath $driver) -or (Get-Service -Name 'WireGuard*' -ErrorAction SilentlyContinue)) {
     throw 'The WireGuard fixture requires an unused dependency path and no WireGuard services'
@@ -44,29 +92,72 @@ function Invoke-Button($Element) {
     $pattern.Invoke()
 }
 
+function Complete-ImportInvocation($Pending) {
+    if (!$Pending.IsCompleted) { return }
+    try {
+        $null = $script:invoker.EndInvoke($Pending)
+        if ($script:invoker.HadErrors) { throw $script:invoker.Streams.Error[0].Exception }
+    } catch {
+        $types = @()
+        $exception = $_.Exception
+        while ($exception -and $types.Count -lt 4) {
+            $types += $exception.GetType().FullName
+            $exception = $exception.InnerException
+        }
+        throw ("Import InvokePattern failed on STA (exception types: {0})" -f ($types -join ', '))
+    }
+    $script:invocationComplete = $true
+    Write-Host 'Import button InvokePattern completed on STA'
+}
+
 function Import-ThroughDialog([string]$Path) {
-    $button = Wait-Ui 'enabled WireGuard import button' {
+    $null = Wait-Ui 'enabled WireGuard import button' {
         $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) 'Импортировать WireGuard'
         if ($item -and $item.Current.IsEnabled) { $item }
     }
-    # Invoke on a separate STA so a provider that waits for the modal dialog
-    # cannot block the automation thread that fills and closes it.
+    # Reacquire the automation element in the STA that invokes it.
+    $script:invocationComplete = $false
     $script:invokerRunspace = [RunspaceFactory]::CreateRunspace()
     $script:invokerRunspace.ApartmentState = 'STA'
     $script:invokerRunspace.Open()
     $script:invoker = [PowerShell]::Create()
     $script:invoker.Runspace = $script:invokerRunspace
     $null = $script:invoker.AddScript({
-        param($item)
+        param([IntPtr]$main, [string]$buttonName)
+        $ErrorActionPreference = 'Stop'
         Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        $root = [System.Windows.Automation.AutomationElement]::FromHandle($main)
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty, $buttonName)
+        $item = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        if (!$item -or !$item.Current.IsEnabled) { throw [InvalidOperationException]::new('Import control unavailable on STA') }
         $item.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
-    }).AddArgument($button)
+    }).AddArgument($mainHandle).AddArgument('Импортировать WireGuard')
     $pending = $script:invoker.BeginInvoke()
-    $dialog = Wait-Ui 'native OpenFileDialog' {
-        $condition = [System.Windows.Automation.AndCondition]::new(
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty, $gui.Id),
-            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ClassNameProperty, '#32770'))
-        [System.Windows.Automation.AutomationElement]::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
+    try {
+        $dialog = Wait-Ui 'owned native OpenFileDialog' {
+            if (!$script:invocationComplete) { Complete-ImportInvocation $pending }
+            $candidates = @([VpnHubDialogs]::Inspect($mainHandle, $gui.Id) |
+                Where-Object { ($_.Owned -or $_.OnAppThread) -and $_.Visible -and $_.Dialog })
+            if ($candidates.Count -gt 1) { throw 'Multiple visible native dialogs associated with NEXUS' }
+            if ($candidates.Count -eq 1) {
+                # WPF can use a parking HWND instead of the main window as
+                # owner. In that case require the original GUI thread as well.
+                $element = [System.Windows.Automation.AutomationElement]::FromHandle($candidates[0].Handle)
+                if ($element) {
+                    Write-Host "Found native dialog: mainOwner=$($candidates[0].Owned); appThread=$($candidates[0].OnAppThread)"
+                    $element
+                }
+            }
+        }
+    } catch {
+        $windows = @([VpnHubDialogs]::Inspect($mainHandle, $gui.Id))
+        $owned = @($windows | Where-Object Owned).Count
+        $appThread = @($windows | Where-Object OnAppThread).Count
+        $native = @($windows | Where-Object Dialog).Count
+        $visible = @($windows | Where-Object Visible).Count
+        Write-Host "Modal diagnostics: STA=$($script:invoker.InvocationStateInfo.State); completed=$($pending.IsCompleted); mainEnabled=$([VpnHubDialogs]::IsWindowEnabled($mainHandle)); sameProcess=$($windows.Count); owned=$owned; appThread=$appThread; nativeDialog=$native; visible=$visible (counts capped at 24)"
+        throw
     }
     $entry = Wait-Ui 'file name field' {
         $edit = Find-Id $dialog '1001'
@@ -87,9 +178,10 @@ function Import-ThroughDialog([string]$Path) {
     $entry.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Path)
     $open = Wait-Ui 'file dialog Open button' { Find-Id $dialog '1' }
     Invoke-Button $open
-    if (!$pending.AsyncWaitHandle.WaitOne(5000)) { throw 'Import button invocation did not complete' }
-    $null = $script:invoker.EndInvoke($pending)
-    if ($script:invoker.HadErrors) { throw 'Import button invocation failed' }
+    if (!$script:invocationComplete) {
+        if (!$pending.AsyncWaitHandle.WaitOne(5000)) { throw 'Import button invocation did not complete' }
+        Complete-ImportInvocation $pending
+    }
     $script:invoker.Dispose()
     $script:invoker = $null
     $script:invokerRunspace.Dispose()
@@ -166,6 +258,7 @@ AllowedIPs = 192.0.2.0/24
         }
     }
 
+    $mainHandle = $gui.MainWindowHandle
     Import-ThroughDialog $valid
     Assert-Feedback 'Профиль импортирован и выбран. Подключение можно запустить вручную.'
     Assert-Selection 'статус не проверен'

@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory=$true)][string]$Installer,
     [Parameter(Mandatory=$true, ParameterSetName="Network")][string]$ScmProbeIso,
-    [Parameter(Mandatory=$true, ParameterSetName="Upgrade")][string]$PreviousInstaller
+    [Parameter(Mandatory=$true, ParameterSetName="Upgrade")][string]$PreviousInstaller,
+    [Parameter(Mandatory=$true, ParameterSetName="VpnHub")][switch]$VerifyVpnHub
 )
 $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
@@ -43,6 +44,27 @@ function Test-NativeLaunch([int]$ServicePid) {
     $afterGui = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
     if ($afterGui.ProcessId -ne $servicePid -or $afterGui.State -ne 'Running') { throw 'GUI exit stopped controller' }
     Write-Host 'PASS: native GUI launch/close and controller survival'
+}
+
+if ($VerifyVpnHub) {
+    if (Test-Path -LiteralPath $installDir) { throw 'Expected a clean VPN Hub installation directory' }
+    $uninstaller = Join-Path $installDir 'Uninstall.exe'
+    try {
+        $process = Start-Process -FilePath $installerPath -ArgumentList '/S' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "VPN Hub installer exit: $($process.ExitCode)" }
+        $status = Invoke-Controller 'api/status' 'GET' $null
+        if ($status.status -ne 200 -or $status.body.platform -ne 'windows' -or
+            @($status.body.profiles).Count -ne 0) { throw 'Expected a fresh VPN Hub controller with an empty profile list' }
+        Write-Host 'PASS: fresh installed Windows controller with no profiles'
+        & (Join-Path $PSScriptRoot 'installed-vpn-hub.ps1') (Join-Path $installDir 'native\NEXUS-Desktop.exe')
+    } finally {
+        if (Test-Path -LiteralPath $uninstaller) {
+            $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "VPN Hub uninstaller exit: $($process.ExitCode)" }
+        }
+        if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'VPN Hub service remains after uninstall' }
+    }
+    return
 }
 
 if ($PSCmdlet.ParameterSetName -eq "Upgrade") {
@@ -103,7 +125,6 @@ if ($PSCmdlet.ParameterSetName -eq "Upgrade") {
         }
         Write-Host 'PASS: in-place upgrade replaced the controller and preserved the synthetic catalog through actual IPC'
         Test-NativeLaunch $servicePid
-        & (Join-Path $PSScriptRoot 'installed-vpn-hub.ps1') (Join-Path $installDir 'native\NEXUS-Desktop.exe')
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $sha = [Security.Cryptography.SHA256]::Create()
         try {

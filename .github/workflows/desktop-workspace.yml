@@ -158,6 +158,19 @@ jobs:
       - name: Verify clean install, upgrade and uninstall
         shell: powershell
         run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -PreviousInstaller .\previous-preview\NEXUS-Native-Setup-x64.exe
+  installed-vpn-hub:
+    runs-on: windows-latest
+    needs: [package]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: native-artifact
+      - name: Verify the installed VPN Hub through its real Windows controls
+        shell: powershell
+        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -VerifyVpnHub
   native-installer-smoke:
     runs-on: windows-latest
     needs: [windows, package, scm-probe-fixture]
@@ -342,7 +355,7 @@ jobs:
         run: .\scripts\tests\authenticode-smoke.ps1 -PortableZip .\native-artifact\NEXUS-Native-Windows-x64.zip
   publish-native-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/native-windows-client-v2'
-    needs: [windows, package, native-installer-smoke, authenticode-smoke, native-installer-lifecycle]
+    needs: [windows, package, native-installer-smoke, authenticode-smoke, native-installer-lifecycle, installed-vpn-hub]
     runs-on: ubuntu-latest
     permissions:
       contents: write
