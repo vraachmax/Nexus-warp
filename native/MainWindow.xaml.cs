@@ -246,12 +246,28 @@ public partial class MainWindow : Window
         if (dlg.ShowDialog() != true) return;
         await Run(async () =>
         {
-            if (new FileInfo(dlg.FileName).Length > 16000) throw new InvalidOperationException("Конфигурация слишком велика.");
-            await Request("api/profiles", HttpMethod.Post, new { name = Path.GetFileNameWithoutExtension(dlg.FileName), config = await File.ReadAllTextAsync(dlg.FileName) });
-            Notice.Text = "Профиль импортирован.";
-            VpnDetailsPanel.IsExpanded = true;
-            await RefreshVpn();
-        });
+            string name = Path.GetFileNameWithoutExtension(dlg.FileName);
+            var result = await LocalProfileImport.Run(name,
+                async () => new FileInfo(dlg.FileName).Length <= LocalProfileImport.MaxBytes
+                    ? await File.ReadAllTextAsync(dlg.FileName) : null,
+                config => Request("api/profiles", HttpMethod.Post, new { name, config }));
+            if (result.ImportedName is string importedName)
+            {
+                var item = new VpnProfile(importedName, importedName + " • статус не проверен", false);
+                for (int i = 0; i < VpnProfiles.Items.Count; i++)
+                {
+                    if (VpnProfiles.Items[i] is not VpnProfile existing ||
+                        !string.Equals(existing.Name, importedName, StringComparison.OrdinalIgnoreCase)) continue;
+                    VpnProfiles.Items.RemoveAt(i);
+                    break;
+                }
+                VpnProfiles.Items.Add(item);
+                wireGuardStatusConfirmed = false;
+                VpnProfiles.SelectedItem = item;
+                VpnDetailsPanel.IsExpanded = true;
+            }
+            Notice.Text = result.Message;
+        }, () => Notice.Text = LocalProfileImport.ControllerUnavailable);
     }
     private async Task ToggleVpn(bool connect)
     {

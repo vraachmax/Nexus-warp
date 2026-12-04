@@ -66,3 +66,30 @@ Check(!await flow.PreparePowerAction(() => Task.FromResult(other)), "occupied re
 await flow.Connect(selectedNode, SendSuccess);
 Check(connects == 2 && flow.Snapshot?.CanDisconnect == false, "another owner's session cannot be replaced");
 Console.WriteLine("PASS: ordinary VPN pending, lost reply, read-only reconciliation, retry, and confirmed state");
+
+
+const string importName = "local-preview";
+const string inputMarker = "https://synthetic.invalid/private";
+int submits = 0;
+var imported = await LocalProfileImport.Run(importName, () => Task.FromResult<string?>(inputMarker), config =>
+{
+    Check(config == inputMarker, "synthetic local file supplied to import");
+    submits++;
+    return Task.FromResult(JsonSerializer.SerializeToElement(new { name = importName }));
+});
+Check(imported.ImportedName == importName && submits == 1, "only acknowledged import can select an entry");
+var duplicate = await LocalProfileImport.Run(importName, () => Task.FromResult<string?>(inputMarker),
+    _ => throw new ControllerRequestException(inputMarker, "profile_exists"));
+Check(duplicate.ImportedName is null && duplicate.Message.Contains("переименуйте"), "duplicate keeps selection and advises renaming");
+var invalid = await LocalProfileImport.Run(importName, () => Task.FromResult<string?>(inputMarker),
+    _ => throw new ControllerRequestException(inputMarker, "profile_invalid"));
+Check(invalid.ImportedName is null && invalid.Message.Contains("формат WireGuard"), "invalid input keeps selection and advises validation");
+var uncertain = await LocalProfileImport.Run(importName, () => Task.FromResult<string?>(inputMarker),
+    _ => Task.FromResult(JsonSerializer.SerializeToElement(new { name = "different-profile" })));
+Check(uncertain.ImportedName is null && uncertain.Message == LocalProfileImport.ControllerUnavailable, "unconfirmed reply cannot change the list");
+var unreadable = await LocalProfileImport.Run(importName, () => throw new IOException(inputMarker),
+    _ => throw new InvalidOperationException("unreadable file must not submit"));
+Check(unreadable.ImportedName is null && unreadable.Message.Contains("прочитать"), "unreadable profile keeps selection");
+Check(new[] { imported, duplicate, invalid, uncertain, unreadable }.All(x => !x.Message.Contains(inputMarker)),
+    "displayed messages omit the input and raw error payload");
+Console.WriteLine("PASS: local WireGuard import acknowledgement, duplicate, rejection and safe error text");

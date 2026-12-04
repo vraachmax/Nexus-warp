@@ -77,16 +77,19 @@ func safeWrite(path, body string) error {
 	}
 	return f.Sync()
 }
+// ErrInvalidProfile identifies validation failures without exposing configuration content.
+var ErrInvalidProfile = errors.New("недопустимый профиль WireGuard")
+
 func (s *Service) Import(name, content string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	path, err := s.path(name)
 	if err != nil {
-		return err
+		return ErrInvalidProfile
 	}
 	normalized, err := wg.NormalizeClient(content)
 	if err != nil {
-		return err
+		return ErrInvalidProfile
 	}
 	return safeWrite(path, normalized)
 }

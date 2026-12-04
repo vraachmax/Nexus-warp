@@ -191,7 +191,9 @@ internal sealed class ControllerTransport : IDisposable
             using var doc = JsonDocument.Parse(response);
             var result = doc.RootElement.GetProperty("body");
             if (doc.RootElement.GetProperty("status").GetInt32() >= 400)
-                throw new InvalidOperationException(result.TryGetProperty("error", out var msg) ? msg.GetString() : "Ошибка контроллера.");
+                throw new ControllerRequestException(
+                    result.TryGetProperty("error", out var msg) ? msg.GetString() : "Ошибка контроллера.",
+                    result.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String ? code.GetString() : null);
             return result.Clone();
         }
         finally { serial.Release(); }

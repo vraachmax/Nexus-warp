@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../native/OrdinaryVpnConnection.cs" Link="OrdinaryVpnConnection.cs" />
+    <Compile Include="../../../native/LocalProfileImport.cs" Link="LocalProfileImport.cs" />
   </ItemGroup>
 </Project>
