@@ -103,6 +103,7 @@ if ($PSCmdlet.ParameterSetName -eq "Upgrade") {
         }
         Write-Host 'PASS: in-place upgrade replaced the controller and preserved the synthetic catalog through actual IPC'
         Test-NativeLaunch $servicePid
+        & (Join-Path $PSScriptRoot 'installed-vpn-hub.ps1') (Join-Path $installDir 'native\NEXUS-Desktop.exe')
         $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $sha = [Security.Cryptography.SHA256]::Create()
         try {
