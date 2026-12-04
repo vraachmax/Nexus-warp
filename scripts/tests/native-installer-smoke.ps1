@@ -1,9 +1,16 @@
 param(
     [Parameter(Mandatory=$true)][string]$Installer,
+    [Parameter(Mandatory=$true)][string]$PreviousInstaller,
     [Parameter(Mandatory=$true)][string]$ScmProbeIso
 )
 $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
+$previousPath = (Resolve-Path -LiteralPath $PreviousInstaller).Path
+$previousHash = 'FD301D5BFB4B292832B80BD74957F384809D2C71E8A7DF64A59D02382A5F5B52'
+if ((Get-FileHash -LiteralPath $previousPath).Hash -ne $previousHash -or
+    (Get-FileHash -LiteralPath $installerPath).Hash -eq $previousHash) {
+    throw 'Expected the pinned d37ec9d72997 installer and a distinct upgrade installer'
+}
 $serviceName = 'NexusNativeController'
 $installDir = Join-Path $env:ProgramFiles 'NEXUS Native'
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Unexpected existing NEXUS service on clean test runner' }
@@ -28,19 +35,56 @@ function Invoke-Controller([string]$Path,[string]$Method,[object]$Body) {
         return ($response.Result | ConvertFrom-Json)
     } finally { $pipe.Dispose() }
 }
-try {
-    $process = Start-Process -FilePath $installerPath -ArgumentList '/S' -Wait -PassThru
+$uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NexusNative'
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'NEXUS Native\NEXUS.lnk'
+$controller = Join-Path $installDir 'native\NEXUS-Connect.exe'
+$uninstaller = Join-Path $installDir 'Uninstall.exe'
+$sentinel = Join-Path $installDir 'lifecycle-unowned.txt'
+$sentinelText = 'Unrelated synthetic file at install root'
+$verifyRemoval = $false
+if ((Test-Path -LiteralPath $installDir) -or (Test-Path -LiteralPath $uninstallKey) -or
+    (Test-Path -LiteralPath $shortcut)) { throw 'Expected a clean installer fixture' }
+
+function Install-Preview([string]$Path) {
+    $process = Start-Process -FilePath $Path -ArgumentList '/S' -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "Installer exit: $($process.ExitCode)" }
-    if (!(Test-Path -LiteralPath (Join-Path $installDir 'native\NEXUS-Desktop.exe'))) { throw 'Native EXE missing' }
     $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
-    if (!$service -or $service.State -ne 'Running') { throw 'Service not running' }
-    $servicePid = $service.ProcessId
+    if (!$service -or $service.State -ne 'Running' -or $service.StartMode -ne 'Auto' -or !$service.ProcessId) {
+        throw 'Installed automatic service is not running'
+    }
+    foreach ($path in @($controller, $uninstaller, $shortcut, $uninstallKey, (Join-Path $installDir 'native\NEXUS-Desktop.exe'))) {
+        if (!(Test-Path -LiteralPath $path)) { throw "Missing installed file or registration: $path" }
+    }
+    $registration = Get-ItemProperty -LiteralPath $uninstallKey
+    if ($registration.UninstallString -ne ('"' + $uninstaller + '"')) { throw 'Invalid uninstall registration' }
     $status = Invoke-Controller 'api/status' 'GET' $null
-    if ($status.status -ne 200 -or $status.body.platform -ne 'windows') { throw 'Invalid controller status' }
-    $testLink = 'vless://12345678-1234-1234-1234-123456789abc@example.com:443?security=tls#CatalogSmoke'
+    if ($status.status -ne 200 -or $status.body.platform -ne 'windows') { throw 'Invalid installed controller status' }
+    return $service
+}
+
+try {
+    $previous = Install-Preview $previousPath
+    $previousControllerHash = (Get-FileHash -LiteralPath $controller).Hash
+    $testLink = 'vless://12345678-1234-1234-1234-123456789abc@198.19.64.3:443?security=tls#CatalogSmoke'
     $catalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$testLink;consent=$true}
-    if ($catalog.status -ne 200 -or $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources.Count -ne 1) { throw 'Catalog import failed' }
+    if ($catalog.status -ne 200 -or $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources.Count -ne 1) { throw 'Predecessor catalog import failed' }
     $catalogID = $catalog.body.sources[0].id
+    $nodeID = $catalog.body.nodes[0].id
+    Write-Host 'PASS: clean install and live IPC on preview d37ec9d7299796a5decf9220291884725cc1b471'
+
+    Set-Content -LiteralPath $sentinel -Value $sentinelText
+    $service = Install-Preview $installerPath
+    $servicePid = $service.ProcessId
+    if ($servicePid -eq $previous.ProcessId -or (Get-FileHash -LiteralPath $controller).Hash -eq $previousControllerHash) {
+        throw 'Upgrade did not replace and start a different controller binary'
+    }
+    $catalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
+    if ($catalog.status -ne 200 -or $catalog.body.sources.Count -ne 1 -or
+        $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources[0].id -ne $catalogID -or
+        $catalog.body.nodes[0].id -ne $nodeID -or $catalog.body.nodes[0].label -notlike 'CatalogSmoke*198.19.64.3:443') {
+        throw 'Upgrade did not preserve the synthetic catalog and stable IDs'
+    }
+    Write-Host 'PASS: in-place upgrade replaced the controller and preserved the synthetic catalog through actual IPC'
     $tunCheck = Invoke-Controller 'api/vpn-tun' 'POST' @{action='validate';sourceID=$catalogID;nodeID=$catalog.body.nodes[0].id;consent=$true}
     if ($tunCheck.status -ne 200 -or !$tunCheck.body.valid -or $tunCheck.body.active) { throw "Packaged Mihomo TUN config validation failed: $($tunCheck.status)" }
     Write-Host "PASS: packaged Mihomo parses generated TUN config without activating network"
@@ -252,12 +296,37 @@ try {
         if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
     }
     Write-Host 'PASS: installer, SCM, IPC, GUI lifecycle and service crash recovery'
+    $retention = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$testLink;consent=$true}
+    if ($retention.status -ne 200 -or $retention.body.sources.Count -ne 1) { throw 'Cannot seed uninstall retention control' }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $owner = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sid))).Replace('-','').ToLowerInvariant()
+    } finally { $sha.Dispose() }
+    $serviceData = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Roaming\nexus-native-service'
+    $retainedCatalog = Join-Path $serviceData "vpn-catalogs\$owner\catalog.dpapi"
+    $retainedHash = (Get-FileHash -LiteralPath $retainedCatalog -ErrorAction Stop).Hash
+    $verifyRemoval = $true
 } finally {
     if ($fixture) { Stop-ScmProbeFixture $fixture }
-    $uninstaller = Join-Path $installDir 'Uninstall.exe'
+    if ($verifyRemoval -and !(Test-Path -LiteralPath $uninstaller)) { throw 'Installed uninstaller is missing' }
     if (Test-Path -LiteralPath $uninstaller) {
         $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
         if ($process.ExitCode -ne 0) { throw "Uninstaller exit: $($process.ExitCode)" }
     }
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Service still registered after uninstall' }
+    if ($verifyRemoval) {
+        if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Split-Path -Parent $shortcut))) {
+            throw 'NEXUS uninstall registration or shortcut remains'
+        }
+        $remaining = @(Get-ChildItem -LiteralPath $installDir -Force)
+        if ($remaining.Count -ne 1 -or $remaining[0].FullName -ne $sentinel -or
+            (Get-Content -LiteralPath $sentinel) -cne $sentinelText) {
+            throw 'Uninstall left NEXUS files or modified the unrelated fixture file'
+        }
+        if ((Get-FileHash -LiteralPath $retainedCatalog -ErrorAction Stop).Hash -ne $retainedHash) {
+            throw 'Uninstall modified the retained encrypted catalog'
+        }
+        Write-Host 'PASS: uninstall removed NEXUS service, registration, shortcut and owned files; unrelated file and encrypted catalog retained'
+    }
 }
