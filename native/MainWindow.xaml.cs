@@ -527,7 +527,7 @@ public partial class MainWindow : Window
     private async void AddSpaceAppClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         spaceApps.Status.Text = "Проверяем гостевую Windows…";
-        var guest = await Api(new { action = "guest-apps-state" });
+        var guest = await Api(new { action = "state", guestApps = true });
         var state = Str(guest, "guest");
         if (state != "ready")
         {

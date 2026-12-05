@@ -191,6 +191,23 @@ namespace Nexus.GuestApps
             var button = new Button { Content = title, Background = primary ? Accent : Card,
                 Foreground = primary ? Canvas : Fore, BorderBrush = Accent, Padding = new Thickness(11, 6, 11, 6),
                 Margin = new Thickness(0, 6, 8, 7), HorizontalAlignment = HorizontalAlignment.Left };
+            // The system disabled theme uses a pale surface with this custom
+            // foreground. Keep actions readable and retain keyboard focus.
+            var edge = new FrameworkElementFactory(typeof(Border));
+            edge.SetValue(Border.CornerRadiusProperty, new CornerRadius(6));
+            edge.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+            edge.SetValue(Border.BorderBrushProperty, new TemplateBindingExtension(Button.BorderBrushProperty));
+            edge.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            edge.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
+            var content = new FrameworkElementFactory(typeof(ContentPresenter));
+            edge.AppendChild(content);
+            button.Template = new ControlTemplate(typeof(Button)) { VisualTree = edge };
+            button.IsEnabledChanged += (_, __) =>
+            {
+                button.Background = button.IsEnabled && primary ? Accent : Card;
+                button.Foreground = button.IsEnabled ? (primary ? Canvas : Fore) : Muted;
+                button.BorderBrush = button.IsEnabled ? Accent : Line;
+            };
             button.Click += (_, __) => run();
             return button;
         }

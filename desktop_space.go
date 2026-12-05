@@ -318,6 +318,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Link, Image, Action, NodeID, PreviousID, Backup string
 		LockExit, Consent, Remember, DeviceID           bool
+		GuestApps                                      bool
 	}
 	if e := decode(w, r, &body); e != nil {
 		fail(w, 400, e)
@@ -373,7 +374,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	if body.Action=="open" && tunOccupied(){fail(w,409,errors.New("Сначала отключите системный TUN"));return}
 	vmRoot := filepath.Join(a.service.Root, "desktop-vm")
 	exitPin := filepath.Join(vmRoot, "exit-ip")
-	if body.Action == "guest-apps-state" {
+	if body.Action == "state" && body.GuestApps {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
