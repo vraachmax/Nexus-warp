@@ -110,6 +110,53 @@ function Complete-ImportInvocation($Pending) {
     Write-Host 'Import button InvokePattern completed on STA'
 }
 
+function Write-PickerTree($Dialog, [int]$AppProcess) {
+    $labels = @('File name:', 'File name', 'Open', 'Cancel', 'Files of type:', 'Files of type',
+        'Имя файла:', 'Имя файла', 'Открыть', 'Отмена', 'Тип файлов:')
+    foreach ($view in @('Raw', 'Control')) {
+        $walker = if ($view -eq 'Raw') { [System.Windows.Automation.TreeWalker]::RawViewWalker }
+            else { [System.Windows.Automation.TreeWalker]::ControlViewWalker }
+        $stack = [Collections.Stack]::new()
+        $stack.Push(@{ Node = $Dialog; Depth = 0; Siblings = $false })
+        $seen = 0
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        Write-Host "PICKER-TREE $view (max 112 nodes, depth 10, 5 seconds)"
+        try {
+            while ($stack.Count -gt 0 -and $seen -lt 112 -and [DateTime]::UtcNow -lt $deadline) {
+                $next = $stack.Pop()
+                $node = $next.Node
+                if ($next.Siblings) {
+                    $sibling = $walker.GetNextSibling($node)
+                    if ($sibling) { $stack.Push(@{ Node = $sibling; Depth = $next.Depth; Siblings = $true }) }
+                }
+                $seen++
+                $meta = $node.Current
+                if ($meta.ProcessId -ne $AppProcess) { continue }
+                $type = $meta.ControlType.ProgrammaticName
+                $id = $meta.AutomationId
+                $class = $meta.ClassName
+                if ($id -notmatch '^[A-Za-z0-9_#-]{1,48}$' -or $id -match '[A-Za-z0-9]{28}') { $id = '-' }
+                if ($class -notmatch '^[A-Za-z0-9_#-]{1,48}$' -or $class -match '[A-Za-z0-9]{28}') { $class = '-' }
+                if ($type -in @('ControlType.ListItem', 'ControlType.TreeItem', 'ControlType.DataItem')) {
+                    Write-Host ("PICKER-TREE {0} {1}{2} (content omitted)" -f $view, (' ' * $next.Depth), $type)
+                    continue
+                }
+                $label = if ($meta.Name -cin $labels) { $meta.Name } else { '-' }
+                $patterns = @($node.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+                Write-Host ("PICKER-TREE {0} {1}{2} id={3} class={4} enabled={5} patterns={6} label={7}" -f
+                    $view, (' ' * $next.Depth), $type, $id, $class, $meta.IsEnabled, $patterns, $label)
+                if ($next.Depth -lt 10) {
+                    $child = $walker.GetFirstChild($node)
+                    if ($child) { $stack.Push(@{ Node = $child; Depth = $next.Depth + 1; Siblings = $true }) }
+                }
+            }
+        } catch {
+            Write-Host "PICKER-TREE ${view}: stopped at UIA exception type $($_.Exception.GetType().Name)"
+        }
+        Write-Host "PICKER-TREE ${view}: visited=$seen remaining=$($stack.Count)"
+    }
+}
+
 function Import-ThroughDialog([string]$Path) {
     $null = Wait-Ui 'enabled WireGuard import button' {
         $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) 'Импортировать WireGuard'
@@ -158,6 +205,10 @@ function Import-ThroughDialog([string]$Path) {
         $visible = @($windows | Where-Object Visible).Count
         Write-Host "Modal diagnostics: STA=$($script:invoker.InvocationStateInfo.State); completed=$($pending.IsCompleted); mainEnabled=$([VpnHubDialogs]::IsWindowEnabled($mainHandle)); sameProcess=$($windows.Count); owned=$owned; appThread=$appThread; nativeDialog=$native; visible=$visible (counts capped at 24)"
         throw
+    }
+    if (!$script:pickerTreeLogged) {
+        Write-PickerTree $dialog $gui.Id
+        $script:pickerTreeLogged = $true
     }
     $entry = Wait-Ui 'file name field' {
         $edit = Find-Id $dialog '1001'
