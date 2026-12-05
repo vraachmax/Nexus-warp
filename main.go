@@ -208,11 +208,18 @@ func (a *api) profiles(w http.ResponseWriter, r *http.Request) {
 		Config string `json:"config"`
 	}
 	if err := decode(w, r, &body); err != nil {
-		fail(w, 400, err)
+		send(w, 400, map[string]string{"code": "profile_invalid", "error": "Проверьте имя и формат профиля WireGuard."})
 		return
 	}
 	if err := a.service.Import(body.Name, body.Config); err != nil {
-		fail(w, 400, err)
+		code, message := "profile_store_failed", "Не удалось сохранить профиль WireGuard."
+		switch {
+		case errors.Is(err, os.ErrExist):
+			code, message = "profile_exists", "Профиль с таким именем уже существует."
+		case errors.Is(err, service.ErrInvalidProfile):
+			code, message = "profile_invalid", "Проверьте имя и формат профиля WireGuard."
+		}
+		send(w, 400, map[string]string{"code": code, "error": message})
 		return
 	}
 	send(w, 201, map[string]string{"name": body.Name, "message": "Профиль импортирован"})

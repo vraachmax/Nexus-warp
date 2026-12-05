@@ -58,16 +58,19 @@ public partial class MainWindow : Window
         }
     }
     private readonly System.Windows.Threading.DispatcherTimer tunTimer = new() { Interval = TimeSpan.FromSeconds(5) };
-    private bool pollingTun;
+    private bool pollingTun, wireGuardStatusConfirmed;
+    private readonly OrdinaryVpnConnection ordinaryVpn = new();
+    private string? vpnConnectionNotice;
     public MainWindow()
     {
         InitializeComponent();
+        ordinaryVpn.Changed += RenderVpnConnection;
         tunTimer.Tick += async (_,_) =>
         {
-            if (busy || pollingTun || !controller.IsAuthorized || currentPage != "vpn" || (!tunActive && tunNodeId.Length == 0)) return;
+            if (busy || pollingTun || currentPage != "vpn" ||
+                ordinaryVpn.Snapshot is not { IsIdle: false, Occupied: false }) return;
             pollingTun = true;
             try { await RefreshTunState(); }
-            catch { tunActive = false; VpnHeadline.Text = "Связь со службой потеряна"; VpnStatus.Text = "Состояние туннеля неизвестно."; UpdatePowerAppearance(); }
             finally { pollingTun = false; }
         };
     }
@@ -94,13 +97,13 @@ public partial class MainWindow : Window
         HostState.Text = "Управление разрешено";
         AuthorizeButton.ToolTip = "Управление разрешено";
     }
-    private async void AuthorizeClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
-    private async Task Run(Func<Task> work)
+    private async void AuthorizeClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh, currentPage == "vpn" ? ordinaryVpn.LoseContact : null);
+    private async Task Run(Func<Task> work, Action? onFailure = null)
     {
         if (busy || pollingTun) return;
         busy = true; Controls.IsEnabled = false; AuthorizeButton.IsEnabled = false; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = false; Progress.Visibility = Visibility.Visible;
         try { if (!controller.IsAuthorized) await EnsureAuthorized(); await work(); }
-        catch (Exception ex) { Notice.Text = ex.Message; if (SavedHint.Text == "Загрузка списка серверов…") SavedHint.Text = "Импорт не завершён. Причина указана в строке состояния."; }
+        catch (Exception ex) { if (onFailure is null) Notice.Text = ex.Message; else onFailure(); if (SavedHint.Text == "Загрузка списка серверов…") SavedHint.Text = "Импорт не завершён. Причина указана в строке состояния."; }
         finally { busy = false; ready = controller.IsAuthorized; Controls.IsEnabled = true; AuthorizeButton.IsEnabled = !ready; if (!ready) AuthorizeButton.ToolTip = "Разрешить управление"; Progress.Visibility = Visibility.Collapsed; VpnNav.IsEnabled = SpaceNav.IsEnabled = SettingsNav.IsEnabled = true; }
     }
     private async Task Refresh()
@@ -162,7 +165,12 @@ public partial class MainWindow : Window
         chooseSpaceServer = !chooseSpaceServer;
         CatalogPanel.Visibility = ImportPanel.Visibility = chooseSpaceServer ? Visibility.Visible : Visibility.Collapsed;
     }
-    private async void VpnNavClick(object sender, RoutedEventArgs e) { ShowPage("vpn"); if (controller.IsAuthorized) await Run(RefreshVpn); }
+    private async void VpnNavClick(object sender, RoutedEventArgs e)
+    {
+        ShowPage("vpn");
+        if (controller.IsAuthorized) await Run(RefreshVpn, ordinaryVpn.LoseContact);
+        else if (ordinaryVpn.Snapshot is not null) ordinaryVpn.LoseContact();
+    }
     private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void SettingsNavClick(object sender, RoutedEventArgs e) { ShowPage("settings"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void PreviewClick(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -173,27 +181,48 @@ public partial class MainWindow : Window
         foreach (var item in result.GetProperty("protocols").EnumerateObject()) protocols.Add(item.Name + ": " + item.Value);
         Notice.Text = "Формат: " + Str(result, "format") + " • " + string.Join(", ", protocols) + ". Это проверка импорта, не подключения.";
     });
-    private bool tunActive, tunRecoveryPending;
-    private string tunNodeId = "";
-    private async Task RefreshTunState()
+    private Task<JsonElement> ReadTunState() => controller.Request("api/vpn-tun", HttpMethod.Post,
+        new { action = "state" }, TimeSpan.FromSeconds(10));
+
+    private Task<bool> RefreshTunState() => ordinaryVpn.Refresh(ReadTunState);
+
+    private void RenderVpnConnection()
     {
-        var state = await Request("api/vpn-tun", HttpMethod.Post, new { action = "state" });
-        ApplyTunState(state);
-    }
-    private void ApplyTunState(JsonElement state)
-    {
-        bool wasTun = tunActive || tunNodeId.Length > 0;
-        tunActive = Bool(state,"active"); tunNodeId = Str(state,"nodeID"); tunRecoveryPending = Bool(state,"recoveryPending");
-        if (tunActive) { VpnHeadline.Text = Str(state,"engine") == "xray" ? "Xray TUN активен" : "Mihomo TUN активен"; SelectedVpn.Text = Str(state,"label"); }
-        else if (Bool(state,"occupied")) VpnHeadline.Text = "VPN занят";
-        else if (tunRecoveryPending || Bool(state,"adapter")) VpnHeadline.Text = "Требуется восстановление";
-        else if (wasTun) VpnHeadline.Text = "TUN остановлен";
-        var notice = Str(state,"notice"); if (notice.Length > 0) VpnStatus.Text = notice;
+        if (currentPage != "vpn") return;
+        var phase = ordinaryVpn.Phase;
+        if (phase == VpnConnectionPhase.Unknown) wireGuardStatusConfirmed = false;
+        if (phase == VpnConnectionPhase.Disconnected && wireGuardStatusConfirmed &&
+            VpnProfiles.SelectedItem is VpnProfile { Connected: true })
+        {
+            VpnHeadline.Text = "Интерфейс активен";
+            VpnStatus.Text = "Интерфейс WireGuard подтверждён службой.";
+            UpdatePowerAppearance();
+            return;
+        }
+        var (headline, detail) = phase switch
+        {
+            VpnConnectionPhase.Connecting => ("Подключение…", "Ожидаем подтверждения службы."),
+            VpnConnectionPhase.Connected => (ordinaryVpn.Snapshot?.Engine == "xray" ? "Xray TUN активен" : "Mihomo TUN активен", "Подключение подтверждено службой."),
+            VpnConnectionPhase.Disconnected => ("Отключено", "Нажмите кнопку питания для подключения."),
+            VpnConnectionPhase.Failed => ("Не удалось подключиться", "Нажмите кнопку питания для повтора."),
+            VpnConnectionPhase.Unknown => ("Состояние неизвестно", "Кнопка питания сначала проверит состояние VPN."),
+            VpnConnectionPhase.Occupied => ("VPN занят", "Управление недоступно для этого профиля Windows."),
+            VpnConnectionPhase.NeedsRecovery when ordinaryVpn.Snapshot?.Reconnecting == true =>
+                ("Переподключение…", "Служба восстанавливает подключение."),
+            VpnConnectionPhase.NeedsRecovery => ("Требуется восстановление", "Подключение не подтверждено службой."),
+            _ => ("Не проверено", "Состояние VPN ещё не получено.")
+        };
+        VpnHeadline.Text = headline;
+        VpnStatus.Text = detail;
+        if (phase is VpnConnectionPhase.Connecting or VpnConnectionPhase.Failed or VpnConnectionPhase.Unknown ||
+            Notice.Text == vpnConnectionNotice)
+            Notice.Text = vpnConnectionNotice = detail;
         UpdatePowerAppearance();
     }
     private async Task RefreshVpn()
     {
         var result = await Request("api/status", HttpMethod.Get);
+        wireGuardStatusConfirmed = true;
         var selected = (VpnProfiles.SelectedItem as VpnProfile)?.Name;
         VpnProfiles.Items.Clear();
         foreach (var p in result.GetProperty("profiles").EnumerateArray())
@@ -210,19 +239,35 @@ public partial class MainWindow : Window
         VpnStatus.Text = diag.Length > 0 ? "WireGuard недоступен или требует настройки. Проверьте установленный клиент." : "Интерфейсы проверены; активный интерфейс не гарантирует интернет.";
         if (currentPage == "vpn") { await RestoreVpnCatalog(); await RefreshTunState(); }
     }
-    private async void RefreshVpnClick(object sender, RoutedEventArgs e) => await Run(RefreshVpn);
+    private async void RefreshVpnClick(object sender, RoutedEventArgs e) => await Run(RefreshVpn, ordinaryVpn.LoseContact);
     private async void ImportWireGuardClick(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog { Filter = "WireGuard configuration|*.conf", CheckFileExists = true };
         if (dlg.ShowDialog() != true) return;
         await Run(async () =>
         {
-            if (new FileInfo(dlg.FileName).Length > 16000) throw new InvalidOperationException("Конфигурация слишком велика.");
-            await Request("api/profiles", HttpMethod.Post, new { name = Path.GetFileNameWithoutExtension(dlg.FileName), config = await File.ReadAllTextAsync(dlg.FileName) });
-            Notice.Text = "Профиль импортирован.";
-            VpnDetailsPanel.IsExpanded = true;
-            await RefreshVpn();
-        });
+            string name = Path.GetFileNameWithoutExtension(dlg.FileName);
+            var result = await LocalProfileImport.Run(name,
+                async () => new FileInfo(dlg.FileName).Length <= LocalProfileImport.MaxBytes
+                    ? await File.ReadAllTextAsync(dlg.FileName) : null,
+                config => Request("api/profiles", HttpMethod.Post, new { name, config }));
+            if (result.ImportedName is string importedName)
+            {
+                var item = new VpnProfile(importedName, importedName + " • статус не проверен", false);
+                for (int i = 0; i < VpnProfiles.Items.Count; i++)
+                {
+                    if (VpnProfiles.Items[i] is not VpnProfile existing ||
+                        !string.Equals(existing.Name, importedName, StringComparison.OrdinalIgnoreCase)) continue;
+                    VpnProfiles.Items.RemoveAt(i);
+                    break;
+                }
+                VpnProfiles.Items.Add(item);
+                wireGuardStatusConfirmed = false;
+                VpnProfiles.SelectedItem = item;
+                VpnDetailsPanel.IsExpanded = true;
+            }
+            Notice.Text = result.Message;
+        }, () => Notice.Text = LocalProfileImport.ControllerUnavailable);
     }
     private async Task ToggleVpn(bool connect)
     {
@@ -233,30 +278,46 @@ public partial class MainWindow : Window
     }
     private async void PowerClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
-        await RefreshTunState();
-        if (tunActive || tunNodeId.Length > 0 || tunRecoveryPending) {
+        if (!await ordinaryVpn.PreparePowerAction(ReadTunState)) return;
+        if (ordinaryVpn.Snapshot?.CanDisconnect == true) {
             var stopped = await Request("api/vpn-tun", HttpMethod.Post, new { action = "disconnect", consent = true });
-            ApplyTunState(stopped); await RefreshVpn(); return;
+            ordinaryVpn.Apply(stopped); await RefreshVpn(); return;
         }
+        if (ordinaryVpn.Snapshot?.IsIdle != true) return;
         if (Nodes.SelectedItem is Node node && VpnProfiles.SelectedItem is not VpnProfile)
         {
             if (catalogMode != "vpn") { Notice.Text = "Восстановите каталог VPN Hub."; return; }
             if (!vpnSourcesByNode.TryGetValue(node.Id, out var sourceID)) { Notice.Text = "Обновите подписку."; return; }
             if (MessageBox.Show("Запустить экспериментальный системный VPN через выбранный сервер? Закройте другие VPN и AI Space. При сбое возможен возврат обычной сети: Kill Switch ещё не подтверждён. Проверка узла отправит HTTPS-запрос к gstatic.com.", "NEXUS", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
-            var state = await Request("api/vpn-tun", HttpMethod.Post, new { action = "connect", sourceID, nodeID = node.Id, consent = true });
-            ApplyTunState(state); Notice.Text = Str(state,"notice"); return;
+            await ordinaryVpn.Connect(node.Id, () => controller.Request("api/vpn-tun", HttpMethod.Post,
+                new { action = "connect", sourceID, nodeID = node.Id, consent = true }, TimeSpan.FromSeconds(90)));
+            return;
         }
-        if (VpnProfiles.SelectedItem is not VpnProfile profile) { await RefreshVpn(); if (VpnProfiles.Items.Count == 1) VpnProfiles.SelectedIndex = 0; }
+        if (!wireGuardStatusConfirmed || VpnProfiles.SelectedItem is not VpnProfile)
+        {
+            await RefreshVpn();
+            if (ordinaryVpn.Snapshot?.IsIdle != true) return;
+            if (VpnProfiles.Items.Count == 1) VpnProfiles.SelectedIndex = 0;
+        }
         if (VpnProfiles.SelectedItem is VpnProfile selected) await ToggleVpn(!selected.Connected);
         else { VpnDetailsPanel.IsExpanded = true; Notice.Text = "Выберите профиль WireGuard в правой колонке."; }
-    });
+    }, ordinaryVpn.LoseContact);
     private void UpdatePowerAppearance()
     {
         if (VpnPower is null || Nodes is null || VpnProfiles is null) return;
-        bool active = tunActive || (VpnProfiles.SelectedItem is VpnProfile profile && profile.Connected);
+        var phase = ordinaryVpn.Phase;
+        bool active = phase == VpnConnectionPhase.Connected ||
+            (wireGuardStatusConfirmed && (phase is VpnConnectionPhase.Unchecked or VpnConnectionPhase.Disconnected) &&
+             VpnProfiles.SelectedItem is VpnProfile { Connected: true });
         bool available = catalogAvailable || Nodes.Items.Count > 0 || VpnProfiles.Items.Count > 0;
         VpnPower.Tag = active ? "active" : available ? "ready" : "idle";
-        VpnPower.ToolTip = active ? "Интерфейс активен; интернет не проверен" : available ? "Профиль доступен; подключение не подтверждено" : "Добавьте подписку или профиль";
+        VpnPower.ToolTip = phase switch
+        {
+            VpnConnectionPhase.Unknown => "Проверить состояние VPN",
+            VpnConnectionPhase.Connecting => "Подключение выполняется",
+            VpnConnectionPhase.Failed => "Повторить подключение",
+            _ => active ? "Интерфейс активен; интернет не проверен" : available ? "Профиль доступен; подключение не подтверждено" : "Добавьте подписку или профиль"
+        };
     }
     private void SubscriptionPasswordChanged(object sender, RoutedEventArgs e)
     {
@@ -414,7 +475,7 @@ public partial class MainWindow : Window
         Notice.Text = "Список загружен. Подключение ещё не проверено." + (skipped > 0 ? $" Не поддержано движком: {skipped}." : "");
     }
     private async void LoadNodesClick(object sender, RoutedEventArgs e) => await Run(LoadNodes);
-    private async void RefreshClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh);
+    private async void RefreshClick(object sender, RoutedEventArgs e) => await Run(currentPage == "vpn" ? RefreshVpn : Refresh, currentPage == "vpn" ? ordinaryVpn.LoseContact : null);
     private void PickImageClick(object sender, RoutedEventArgs e)
     {
         var dlg = new OpenFileDialog { Filter = "Windows ISO или VHDX|*.iso;*.vhdx", CheckFileExists = true };

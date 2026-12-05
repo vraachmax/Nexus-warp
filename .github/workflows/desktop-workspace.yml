@@ -1,7 +1,7 @@
 name: Desktop workspace
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feature/native-windows-client-v2]
   push:
     branches: [main, feature/native-windows-client-v2]
   workflow_dispatch:
@@ -23,6 +23,8 @@ jobs:
         run: python scripts/tests/check-native-design.py
       - name: Compile native WPF client
         run: dotnet build native/Nexus.Desktop.csproj -c Release
+      - name: Test ordinary VPN UI state and safe retry
+        run: dotnet run --project scripts/tests/native-vpn-state/NativeVpnState.csproj -c Release
       - name: Test Windows credential storage and controller
         run: go test -v . ./internal/vpnhub ./internal/nexuscrypt
       - name: Build and test independent persistent WFP fixture
@@ -114,21 +116,86 @@ jobs:
             release/NEXUS-Native-Setup-x64.exe
             release/NEXUS-Native-Windows-x64.sha256
           if-no-files-found: error
-  native-installer-smoke:
+  scm-probe-fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build static TCP peer
+        env:
+          CGO_ENABLED: '0'
+        run: go build -o "$RUNNER_TEMP/nexus-scm-peer" scripts/tests/scm-probe-peer.go
+      - name: Install fixture ISO tools
+        run: |
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 update -qq
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=30 install -y --no-install-recommends linux-image-virtual initramfs-tools busybox-static grub-pc-bin xorriso mtools cpio
+      - name: Build isolated TCP peer ISO
+        run: sudo bash scripts/tests/build-scm-probe-iso.sh "$RUNNER_TEMP/nexus-scm-probe.iso" "$RUNNER_TEMP/nexus-scm-peer"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-scm-probe-fixture
+          path: ${{ runner.temp }}/nexus-scm-probe.iso
+          if-no-files-found: error
+  native-installer-lifecycle:
     runs-on: windows-latest
-    needs: [windows, package]
+    needs: [package]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: NEXUS-Native-Windows-x64-preview
           path: native-artifact
+      - name: Download the prior NEXUS preview installer
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download native-preview-d37ec9d72997 --repo vraachmax/Nexus-warp --pattern NEXUS-Native-Setup-x64.exe --dir previous-preview
+          if ($LASTEXITCODE -ne 0) { throw 'Pinned predecessor installer unavailable' }
+      - name: Verify clean install, upgrade and uninstall
+        shell: powershell
+        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -PreviousInstaller .\previous-preview\NEXUS-Native-Setup-x64.exe
+  installed-vpn-hub:
+    runs-on: windows-latest
+    needs: [package]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: native-artifact
+      - name: Verify the installed VPN Hub through its real Windows controls
+        shell: powershell
+        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -VerifyVpnHub
+  native-installer-smoke:
+    runs-on: windows-latest
+    needs: [windows, package, scm-probe-fixture]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: NEXUS-Native-Windows-x64-preview
+          path: native-artifact
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-scm-probe-fixture
+          path: scm-fixture
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Install native app, verify SCM and IPC, uninstall
         shell: powershell
-        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe
+        run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -ScmProbeIso .\scm-fixture\nexus-scm-probe.iso
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-SCM-Probe-Evidence
+          path: scm-probe-evidence/
+          if-no-files-found: warn
       - name: Exercise packaged Xray and Mihomo TUN on an isolated fixture route
         shell: pwsh
         run: |
@@ -170,7 +237,7 @@ jobs:
             pktmon start --capture --comp nics --pkt-size 256 --file-name $etl
             if ($LASTEXITCODE) { throw 'Packet monitor start failed' }
             try {
-              & $exe '-test.v' '-test.run=^TestProtectedRoundTrip$' '-test.timeout=270s'
+              & $exe '-test.v' '-test.run=^(TestProtectedRoundTrip|TestGuardedReconnect)$' '-test.timeout=270s'
               $testExit = $LASTEXITCODE
             } finally {
               pktmon stop
@@ -194,6 +261,68 @@ jobs:
             & $guard clear
             if ($LASTEXITCODE -eq 0 -and !$rollback.HasExited) { $rollback.Kill() }
           }
+      - name: Verify isolated IPv4 and IPv6 UDP DNS during guarded Xray replacement
+        shell: powershell
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP 'nexus-xray-fixture/native'
+          $guard = Join-Path $bin 'NexusWfpGuard.exe'
+          if ((& $guard status) -ne '0') { throw 'Unexpected pre-existing guard' }
+          # Remove the preceding step's filter before the fixture checks for an empty session.
+          $filters = (pktmon filter list | Out-String)
+          if ($LASTEXITCODE -ne 0 -or !$filters.Contains('NexusDNS') -or
+              $filters -match '(?im)^\s*\d+\s+(?!NexusDNS\b)\S+') {
+            throw 'Unexpected Packet Monitor filters before retry DNS fixture'
+          }
+          pktmon filter remove
+          if ($LASTEXITCODE) { throw 'Cannot remove preceding DNS capture filter' }
+          . .\scripts\tests\scm-probe.ps1
+          $evidence = Join-Path (Get-Location) 'retry-dns-evidence'
+          $iso = (Resolve-Path .\scm-fixture\nexus-scm-probe.iso).Path
+          $fixture = Start-ScmProbeFixture $iso $evidence -RetryDns
+          try {
+            $mac = (Get-NetAdapter -InterfaceIndex $fixture.InterfaceIndex).MacAddress
+            $env:NEXUS_GUARD_LIVE = '1'
+            $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 210; & '$guard' clear`"" -PassThru
+            $testArgs = @('-test.v', '-test.run=^TestGuardedReconnect$/^disconnect-in-flight$', '-test.timeout=90s')
+            $env:NEXUS_GUARD_RETRY_DNS = '1'
+            & (Join-Path $bin 'protected.test.exe') @testArgs
+            $ipv4TestExit = $LASTEXITCODE
+            if ($ipv4TestExit -eq 0) {
+              $selection = @(Find-NetRoute -RemoteIPAddress 'fd23:4e58:53::2')
+              $source = @($selection | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetIPAddress' })
+              $route = @($selection | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_NetRoute' })
+              if ($source.Count -ne 1 -or $source[0].IPAddress -ne 'fd23:4e58:53::1' -or
+                  $source[0].InterfaceIndex -ne $fixture.InterfaceIndex -or $route.Count -ne 1 -or
+                  $route[0].InterfaceIndex -ne $fixture.InterfaceIndex -or $route[0].NextHop -ne '::' -or
+                  $route[0].DestinationPrefix -ne 'fd23:4e58:53::/64') {
+                throw 'Expected on-link IPv6 DNS route and source on the isolated fixture interface'
+              }
+              $env:NEXUS_GUARD_RETRY_DNS6_IFINDEX = [string]$source[0].InterfaceIndex
+              $env:NEXUS_GUARD_RETRY_DNS = '6'
+              & (Join-Path $bin 'protected.test.exe') @testArgs
+              $ipv6TestExit = $LASTEXITCODE
+            }
+          } finally {
+            & $guard clear
+            if ($LASTEXITCODE -eq 0 -and $rollback -and !$rollback.HasExited) { $rollback.Kill() }
+            Stop-ScmProbeFixture $fixture
+          }
+          $pcap = Join-Path $evidence 'probe.pcapng'
+          pktmon etl2pcap (Join-Path $evidence 'probe.etl') --out $pcap
+          if ($LASTEXITCODE) { throw 'Retry DNS packet capture conversion failed' }
+          python scripts/tests/check-guard-capture.py $pcap $mac --retry
+          $ipv4CaptureExit = $LASTEXITCODE
+          python scripts/tests/check-guard-capture.py $pcap $mac --retry6 (Join-Path $evidence 'peer-boot.txt')
+          $ipv6CaptureExit = $LASTEXITCODE
+          if ($ipv4TestExit -ne 0 -or $ipv6TestExit -ne 0 -or $ipv4CaptureExit -ne 0 -or $ipv6CaptureExit -ne 0) {
+            throw "Retry DNS regression failed (IPv4 controller=$ipv4TestExit capture=$ipv4CaptureExit; IPv6 controller=$ipv6TestExit capture/peer=$ipv6CaptureExit)"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-Retry-DNS-Evidence
+          path: retry-dns-evidence/
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -226,7 +355,7 @@ jobs:
         run: .\scripts\tests\authenticode-smoke.ps1 -PortableZip .\native-artifact\NEXUS-Native-Windows-x64.zip
   publish-native-preview:
     if: github.event_name == 'push' && github.ref == 'refs/heads/feature/native-windows-client-v2'
-    needs: [windows, package, native-installer-smoke, authenticode-smoke]
+    needs: [windows, package, native-installer-smoke, authenticode-smoke, native-installer-lifecycle, installed-vpn-hub]
     runs-on: ubuntu-latest
     permissions:
       contents: write

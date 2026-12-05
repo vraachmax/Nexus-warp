@@ -1,9 +1,18 @@
-param([Parameter(Mandatory=$true)][string]$Installer)
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory=$true)][string]$Installer,
+    [Parameter(Mandatory=$true, ParameterSetName="Network")][string]$ScmProbeIso,
+    [Parameter(Mandatory=$true, ParameterSetName="Upgrade")][string]$PreviousInstaller,
+    [Parameter(Mandatory=$true, ParameterSetName="VpnHub")][switch]$VerifyVpnHub
+)
 $ErrorActionPreference = 'Stop'
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $serviceName = 'NexusNativeController'
 $installDir = Join-Path $env:ProgramFiles 'NEXUS Native'
 if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Unexpected existing NEXUS service on clean test runner' }
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+    throw 'Installer smoke requires a disposable GitHub-hosted runner'
+}
 function Invoke-Controller([string]$Path,[string]$Method,[object]$Body) {
     $pipe = New-Object IO.Pipes.NamedPipeClientStream('.', 'NexusNativeController.v1', [IO.Pipes.PipeDirection]::InOut, [IO.Pipes.PipeOptions]::Asynchronous, [Security.Principal.TokenImpersonationLevel]::Identification)
     try {
@@ -19,6 +28,140 @@ function Invoke-Controller([string]$Path,[string]$Method,[object]$Body) {
         return ($response.Result | ConvertFrom-Json)
     } finally { $pipe.Dispose() }
 }
+function Test-NativeLaunch([int]$ServicePid) {
+    $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru
+    try {
+        $deadline = (Get-Date).AddSeconds(25)
+        do {
+            Start-Sleep -Milliseconds 400
+            $gui.Refresh()
+            if ($gui.HasExited) { throw 'Native GUI exited during launch' }
+        } until ($gui.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
+        if ($gui.MainWindowHandle -eq 0) { throw 'Native GUI did not create a window' }
+        if (!$gui.CloseMainWindow()) { throw 'Native GUI did not accept close' }
+        if (!$gui.WaitForExit(10000)) { throw 'Native GUI failed to close' }
+    } finally { if (!$gui.HasExited) { $gui.Kill() } }
+    $afterGui = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if ($afterGui.ProcessId -ne $servicePid -or $afterGui.State -ne 'Running') { throw 'GUI exit stopped controller' }
+    Write-Host 'PASS: native GUI launch/close and controller survival'
+}
+
+if ($VerifyVpnHub) {
+    if (Test-Path -LiteralPath $installDir) { throw 'Expected a clean VPN Hub installation directory' }
+    $uninstaller = Join-Path $installDir 'Uninstall.exe'
+    try {
+        $process = Start-Process -FilePath $installerPath -ArgumentList '/S' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "VPN Hub installer exit: $($process.ExitCode)" }
+        $status = Invoke-Controller 'api/status' 'GET' $null
+        if ($status.status -ne 200 -or $status.body.platform -ne 'windows' -or
+            @($status.body.profiles).Count -ne 0) { throw 'Expected a fresh VPN Hub controller with an empty profile list' }
+        Write-Host 'PASS: fresh installed Windows controller with no profiles'
+        & (Join-Path $PSScriptRoot 'installed-vpn-hub.ps1') (Join-Path $installDir 'native\NEXUS-Desktop.exe')
+    } finally {
+        if (Test-Path -LiteralPath $uninstaller) {
+            $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "VPN Hub uninstaller exit: $($process.ExitCode)" }
+        }
+        if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'VPN Hub service remains after uninstall' }
+    }
+    return
+}
+
+if ($PSCmdlet.ParameterSetName -eq "Upgrade") {
+    $previousPath = (Resolve-Path -LiteralPath $PreviousInstaller).Path
+    $previousHash = 'FD301D5BFB4B292832B80BD74957F384809D2C71E8A7DF64A59D02382A5F5B52'
+    if ((Get-FileHash -LiteralPath $previousPath).Hash -ne $previousHash -or
+        (Get-FileHash -LiteralPath $installerPath).Hash -eq $previousHash) {
+        throw 'Expected the pinned d37ec9d72997 installer and a distinct upgrade installer'
+    }
+    $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NexusNative'
+    $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'NEXUS Native\NEXUS.lnk'
+    $controller = Join-Path $installDir 'native\NEXUS-Connect.exe'
+    $uninstaller = Join-Path $installDir 'Uninstall.exe'
+    $sentinel = Join-Path $installDir 'lifecycle-unowned.txt'
+    $sentinelText = 'Unrelated synthetic file at install root'
+    $verifyRemoval = $false
+    if ((Test-Path -LiteralPath $installDir) -or (Test-Path -LiteralPath $uninstallKey) -or
+        (Test-Path -LiteralPath $shortcut)) { throw 'Expected a clean installer fixture' }
+
+    function Install-Preview([string]$Path) {
+        $process = Start-Process -FilePath $Path -ArgumentList '/S' -Wait -PassThru
+        if ($process.ExitCode -ne 0) { throw "Installer exit: $($process.ExitCode)" }
+        $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+        if (!$service -or $service.State -ne 'Running' -or $service.StartMode -ne 'Auto' -or !$service.ProcessId) {
+            throw 'Installed automatic service is not running'
+        }
+        foreach ($installedPath in @($controller, $uninstaller, $shortcut, $uninstallKey, (Join-Path $installDir 'native\NEXUS-Desktop.exe'))) {
+            if (!(Test-Path -LiteralPath $installedPath)) { throw "Missing installed file or registration: $installedPath" }
+        }
+        $registration = Get-ItemProperty -LiteralPath $uninstallKey
+        if ($registration.UninstallString -ne ('"' + $uninstaller + '"')) { throw 'Invalid uninstall registration' }
+        $status = Invoke-Controller 'api/status' 'GET' $null
+        if ($status.status -ne 200 -or $status.body.platform -ne 'windows') { throw 'Invalid installed controller status' }
+        return $service
+    }
+
+    try {
+        $previous = Install-Preview $previousPath
+        $previousControllerHash = (Get-FileHash -LiteralPath $controller).Hash
+        $testLink = 'vless://12345678-1234-1234-1234-123456789abc@198.19.64.3:443?security=tls#CatalogSmoke'
+        $catalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$testLink;consent=$true}
+        if ($catalog.status -ne 200 -or $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources.Count -ne 1) { throw 'Predecessor catalog import failed' }
+        $catalogID = $catalog.body.sources[0].id
+        $nodeID = $catalog.body.nodes[0].id
+        Write-Host 'PASS: clean install and live IPC on preview d37ec9d7299796a5decf9220291884725cc1b471'
+
+        Set-Content -LiteralPath $sentinel -Value $sentinelText
+        $service = Install-Preview $installerPath
+        $servicePid = $service.ProcessId
+        if ($servicePid -eq $previous.ProcessId -or (Get-FileHash -LiteralPath $controller).Hash -eq $previousControllerHash) {
+            throw 'Upgrade did not replace and start a different controller binary'
+        }
+        $catalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
+        if ($catalog.status -ne 200 -or $catalog.body.sources.Count -ne 1 -or
+            $catalog.body.nodes.Count -ne 1 -or $catalog.body.sources[0].id -ne $catalogID -or
+            $catalog.body.nodes[0].id -ne $nodeID -or $catalog.body.nodes[0].label -notlike 'CatalogSmoke*198.19.64.3:443') {
+            throw 'Upgrade did not preserve the synthetic catalog and stable IDs'
+        }
+        Write-Host 'PASS: in-place upgrade replaced the controller and preserved the synthetic catalog through actual IPC'
+        Test-NativeLaunch $servicePid
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            $owner = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($sid))).Replace('-','').ToLowerInvariant()
+        } finally { $sha.Dispose() }
+        $serviceData = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Roaming\nexus-native-service'
+        $retainedCatalog = Join-Path $serviceData "vpn-catalogs\$owner\catalog.dpapi"
+        $retainedHash = (Get-FileHash -LiteralPath $retainedCatalog -ErrorAction Stop).Hash
+        $verifyRemoval = $true
+    } finally {
+        if ($verifyRemoval -and !(Test-Path -LiteralPath $uninstaller)) { throw 'Installed uninstaller is missing' }
+        if (Test-Path -LiteralPath $uninstaller) {
+            $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "Uninstaller exit: $($process.ExitCode)" }
+        }
+        if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { throw 'Service still registered after uninstall' }
+        if ($verifyRemoval) {
+            if ((Test-Path -LiteralPath $uninstallKey) -or (Test-Path -LiteralPath (Split-Path -Parent $shortcut))) {
+                throw 'NEXUS uninstall registration or shortcut remains'
+            }
+            $remaining = @(Get-ChildItem -LiteralPath $installDir -Force)
+            if ($remaining.Count -ne 1 -or $remaining[0].FullName -ne $sentinel -or
+                (Get-Content -LiteralPath $sentinel) -cne $sentinelText) {
+                throw 'Uninstall left NEXUS files or modified the unrelated fixture file'
+            }
+            if ((Get-FileHash -LiteralPath $retainedCatalog -ErrorAction Stop).Hash -ne $retainedHash) {
+                throw 'Uninstall modified the retained encrypted catalog'
+            }
+            Write-Host 'PASS: uninstall removed NEXUS service, registration, shortcut and owned files; unrelated file and encrypted catalog retained'
+        }
+    }
+    return
+}
+
+. (Join-Path $PSScriptRoot 'scm-probe.ps1')
+$probeIso = (Resolve-Path -LiteralPath $ScmProbeIso).Path
+$fixture = $null
 try {
     $process = Start-Process -FilePath $installerPath -ArgumentList '/S' -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "Installer exit: $($process.ExitCode)" }
@@ -135,34 +278,31 @@ try {
     if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-import-fixture.png'))) { throw 'Missing expanded import visual fixture' }
     if ($layoutFailures.Count -gt 0) { throw ($layoutFailures -join '; ') }
     Write-Host 'PASS: default native layouts fit reference canvas'
-    $gui = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -PassThru
-    try {
-        $deadline = (Get-Date).AddSeconds(25)
-        do {
-            Start-Sleep -Milliseconds 400
-            $gui.Refresh()
-            if ($gui.HasExited) { throw 'Native GUI exited during launch' }
-        } until ($gui.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
-        if ($gui.MainWindowHandle -eq 0) { throw 'Native GUI did not create a window' }
-        if (!$gui.CloseMainWindow()) { throw 'Native GUI did not accept close' }
-        if (!$gui.WaitForExit(10000)) { throw 'Native GUI failed to close' }
-    } finally { if (!$gui.HasExited) { $gui.Kill() } }
-    $afterGui = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
-    if ($afterGui.ProcessId -ne $servicePid -or $afterGui.State -ne 'Running') { throw 'GUI exit stopped controller' }
-    Write-Host 'PASS: native GUI launch/close and controller survival'
+    Test-NativeLaunch $servicePid
     # Disposable runner only. Arm through the installed service. Use a reserved
     # address and stop the actual child before the connection could succeed.
     $guard = Join-Path $installDir 'native\NexusWfpGuard.exe'
-    $ip = [Net.Dns]::GetHostAddresses('github.com') | Where-Object AddressFamily -eq InterNetwork | Select-Object -First 1
-    function Test-Probe {
-        $client = New-Object Net.Sockets.TcpClient
-        try { return $client.ConnectAsync($ip,443).Wait(2000) -and $client.Connected }
-        catch { return $false } finally { $client.Dispose() }
+    $fixture = Start-ScmProbeFixture $probeIso (Join-Path (Get-Location) 'scm-probe-evidence')
+    function Test-Probe([string]$Phase) {
+        $started = [DateTime]::UtcNow
+        $client = [Net.Sockets.TcpClient]::new()
+        $connected = $false
+        $socket = $null
+        $probeError = $null
+        try {
+            $connected = $client.ConnectAsync($fixture.Address, $fixture.Port).Wait(2000) -and $client.Connected
+            $socket = [string]$client.Client.LocalEndPoint
+        } catch { $probeError = $_.Exception.GetBaseException().GetType().Name }
+        finally { $client.Dispose() }
+        # The ETL observes every probe. Keep normally blocked polling iterations
+        # on the fast path. Snapshot unusual success before the original throw.
+        Write-ScmProbeEvidence $fixture $guard $Phase $started $connected $socket $probeError ($Phase -ne 'scm-recovery' -or $connected)
+        return $connected
     }
-    if (!(Test-Probe)) { throw 'TCP control unavailable before arming' }
-    $link = 'vless://12345678-1234-1234-1234-123456789abc@192.0.2.1:443?security=tls#GuardSmoke'
+    if (!(Test-Probe 'before-arming')) { throw 'TCP control unavailable before arming' }
+    $link = 'vless://12345678-1234-1234-1234-123456789abc@198.19.64.3:443?security=tls#GuardSmoke'
     $imported = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$link;consent=$true}
-    $row = @($imported.body.nodes | Where-Object label -like 'GuardSmoke*192.0.2.1:443')
+    $row = @($imported.body.nodes | Where-Object label -like 'GuardSmoke*198.19.64.3:443')
     if ($row.Count -ne 1) { throw 'Protected test node missing' }
     # Independent emergency cleanup if the worker loses contact with Actions.
     $rollback = Start-Process powershell.exe -ArgumentList "-NoProfile -Command `"Start-Sleep 150; & '$guard' clear`"" -PassThru
@@ -189,18 +329,19 @@ try {
         $engine = Wait-GuardedCore @('5','7')
         $engine | Stop-Process -Force
         Wait-Job $request -Timeout 18 | Out-Null
-        if ((Test-Probe) -or (& $guard status) -notin @('5','7')) { throw 'Guard lost after engine exit' }
+        if ((Test-Probe 'after-core-exit') -or (& $guard status) -notin @('5','7')) { throw 'Guard lost after engine exit' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Owner release after core exit failed' }
+        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe 'after-core-owner-release')) { throw 'Owner release after core exit failed' }
 
         # This time the controller dies with a live core and both LUID permits.
         $request = Start-GuardedAttempt
         $engine = Wait-GuardedCore @('7')
         $childId = $engine.Id
+        Write-ScmProbeEvidence $fixture $guard 'before-scm-kill' ([DateTime]::UtcNow) $null '' ''
         Stop-Process -Id $servicePid -Force
         $deadline = (Get-Date).AddSeconds(45)
         do {
-            if (Test-Probe) { throw 'Direct TCP reached its destination during SCM recovery' }
+            if (Test-Probe 'scm-recovery') { throw 'Direct TCP reached its destination during SCM recovery' }
             Start-Sleep -Milliseconds 250
             $restarted = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
         } until (($restarted.State -eq 'Running' -and $restarted.ProcessId -ne $servicePid) -or (Get-Date) -gt $deadline)
@@ -208,23 +349,23 @@ try {
         $state = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
         if ($state.status -ne 200 -or !$state.body.recoveryPending -or $state.body.active) { throw 'Protected recovery journal missing after service crash' }
         if (Get-Process -Id $childId -ErrorAction SilentlyContinue) { throw 'Orphaned core after service exit' }
-        if ((Test-Probe) -or (& $guard status) -ne '5') { throw 'Invalid protected policy after service recovery' }
+        if ((Test-Probe 'after-scm-restart') -or (& $guard status) -ne '5') { throw 'Invalid protected policy after service recovery' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe)) { throw 'Intentional disconnect failed to restore TCP' }
+        if ($off.status -ne 200 -or (& $guard status) -ne '0' -or !(Test-Probe 'after-scm-owner-release')) { throw 'Intentional disconnect failed to restore TCP' }
         Write-Host 'PASS: SCM recovered with live child terminated, LUID permits revoked and direct TCP blocked until owner release'
         # Reproduce persistent WFP objects left without their owner journal.
         Stop-Service -Name $serviceName -ErrorAction Stop
-        & $guard arm (Join-Path $installDir 'native\xray.exe') '192.0.2.1' 443 tcp
+        & $guard arm (Join-Path $installDir 'native\xray.exe') '198.19.64.3' 443 tcp
         if ($LASTEXITCODE -ne 0) { throw 'Orphan policy fixture failed' }
         Start-Service -Name $serviceName -ErrorAction Stop
         $state = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
         if ($state.status -ne 200 -or !$state.body.recoveryPending) { throw 'Missing owner journal was treated as clean' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 409 -or (& $guard status) -ne '5' -or (Test-Probe)) { throw 'Ownerless WFP rules were released' }
+        if ($off.status -ne 409 -or (& $guard status) -ne '5' -or (Test-Probe 'ownerless-guard')) { throw 'Ownerless WFP rules were released' }
         & $guard clear
         if ($LASTEXITCODE -ne 0) { throw 'Administrative release failed' }
         $off = Invoke-Controller 'api/vpn-tun' 'POST' @{action='disconnect';consent=$true}
-        if ($off.status -ne 200 -or $off.body.recoveryPending -or !(Test-Probe)) { throw 'Recovery after administrative release failed' }
+        if ($off.status -ne 200 -or $off.body.recoveryPending -or !(Test-Probe 'after-admin-release')) { throw 'Recovery after administrative release failed' }
         Write-Host 'PASS: ownerless WFP policy retained until administrative recovery'
     } finally {
         & $guard clear
@@ -232,6 +373,7 @@ try {
     }
     Write-Host 'PASS: installer, SCM, IPC, GUI lifecycle and service crash recovery'
 } finally {
+    if ($fixture) { Stop-ScmProbeFixture $fixture }
     $uninstaller = Join-Path $installDir 'Uninstall.exe'
     if (Test-Path -LiteralPath $uninstaller) {
         $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
