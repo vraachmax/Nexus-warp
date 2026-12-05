@@ -28,6 +28,9 @@ var desktopBootstrap string
 //go:embed desktop/backup.ps1
 var desktopBackup string
 
+//go:embed desktop/guest-apps-state.ps1
+var guestAppsStateScript string
+
 //go:embed desktop/preflight.ps1
 var preflightScript string
 
@@ -370,6 +373,25 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 	if body.Action=="open" && tunOccupied(){fail(w,409,errors.New("Сначала отключите системный TUN"));return}
 	vmRoot := filepath.Join(a.service.Root, "desktop-vm")
 	exitPin := filepath.Join(vmRoot, "exit-ip")
+	if body.Action == "guest-apps-state" {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		shell := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+		cmd := exec.CommandContext(ctx, shell, "-NoProfile", "-NonInteractive", "-Command", guestAppsStateScript)
+		exe, err := os.Executable()
+		if err != nil {
+			send(w, 200, map[string]string{"guest": "unavailable"})
+			return
+		}
+		cmd.Env = append(os.Environ(), "NEXUS_VM_ROOT="+vmRoot, "NEXUS_SETUP_ISO="+filepath.Join(filepath.Dir(exe), "NexusSetup.iso"))
+		output, err := cmd.Output()
+		state := strings.TrimSpace(string(output))
+		if err != nil || (state != "ready" && state != "stopped" && state != "viewer-missing" && state != "media-missing") {
+			state = "unavailable"
+		}
+		send(w, 200, map[string]string{"guest": state})
+		return
+	}
 	if body.Action == "state" {
 		_, e := os.Stat(filepath.Join(a.service.Root, "subscription.dpapi"))
 		pin, _ := os.ReadFile(exitPin)

@@ -378,6 +378,22 @@ AllowedIPs = 192.0.2.0/24
     $requests = @(Get-Content -LiteralPath $marker)
     if ($requests.Count -ne 1 -or $requests[0] -ne $selection) { throw 'Unexpected simulated connect invocation' }
     Write-Host 'PASS: installed WPF explicit Connect invoked the selected profile once and displayed confirmed simulated state'
+
+    # From the same installed WPF entry point, exercise only the read-only
+    # guest readiness gate. This disposable job has no prepared Windows VM.
+    Invoke-Button (Find-Id $window 'SpaceNav')
+    $add = Wait-Ui 'enabled AI Space Add app' {
+        $control = Find-Id $window 'SpaceAddApp'
+        if ($control -and $control.Current.IsEnabled) { $control }
+    }
+    Invoke-Button $add
+    $null = Wait-Ui 'AI Space explains unavailable guest' {
+        $label = Find-Id $window 'SpaceAppsStatus'
+        if ($label -and $label.Current.Name -in @('Сначала откройте пространство.',
+            'Нужны средства управления Hyper-V.', 'Гостевая среда пока недоступна.')) { $label }
+    }
+    Write-Host 'PASS: installed AI Space Add app reports unavailable guest without opening a console or launching an app'
+
 } finally {
     if ($gui -and !$gui.HasExited) {
         $null = $gui.CloseMainWindow()

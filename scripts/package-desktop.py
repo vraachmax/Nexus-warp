@@ -40,6 +40,8 @@ def write_iso(stage, package):
                      "lib/net462/Microsoft.Web.WebView2.Wpf.dll",
                      "runtimes/win-x64/native/WebView2Loader.dll", "LICENSE.txt"):
             files["/BrowserLib/" + Path(name).name] = z.read(name)
+    guest_apps = Path(os.environ.get("NEXUS_GUEST_APPS_EXE", ROOT / "WorkspaceApps.exe"))
+    files["/WorkspaceApps.exe"] = guest_apps.read_bytes()
     for index, (name, body) in enumerate(files.items()):
         iso_name = name.upper() if not name.startswith("/BrowserLib/") else f"/BROWSERLIB/FILE{index:03}.BIN"
         image.add_fp(io.BytesIO(body), len(body), iso_path=iso_name + ";1", joliet_path=name)

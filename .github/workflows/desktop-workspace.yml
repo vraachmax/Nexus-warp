@@ -25,6 +25,20 @@ jobs:
         run: dotnet build native/Nexus.Desktop.csproj -c Release
       - name: Test ordinary VPN UI state and safe retry
         run: dotnet run --project scripts/tests/native-vpn-state/NativeVpnState.csproj -c Release
+      - name: Build guest App Manager and exercise the WPF catalog fixture
+        shell: powershell
+        run: .\scripts\build-guest-apps.ps1 -Verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-guest-apps
+          path: WorkspaceApps.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-Guest-Apps-WPF-Fixture
+          path: guest-apps-fixture.png
+          if-no-files-found: warn
       - name: Test Windows credential storage and controller
         run: go test -v . ./internal/vpnhub ./internal/nexuscrypt
       - name: Build and test independent persistent WFP fixture
@@ -101,6 +115,9 @@ jobs:
         with:
           name: nexus-wfp-guard
           path: guard-build
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-guest-apps
       - name: Build verified guest ISO, portable ZIP and installer
         run: |
           python -m pip install pycdlib==1.15.0

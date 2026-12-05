@@ -55,6 +55,11 @@ if ($VerifyVpnHub) {
         $status = Invoke-Controller 'api/status' 'GET' $null
         if ($status.status -ne 200 -or $status.body.platform -ne 'windows' -or
             @($status.body.profiles).Count -ne 0) { throw 'Expected a fresh VPN Hub controller with an empty profile list' }
+        $guest = Invoke-Controller 'api/desktop-space' 'POST' @{action='guest-apps-state'}
+        if ($guest.status -ne 200 -or $guest.body.guest -notin @('stopped','viewer-missing','unavailable')) {
+            throw 'App Manager offered a console without a prepared, running guest'
+        }
+        Write-Host "PASS: installed controller reports guest App Manager unavailable ($($guest.body.guest))"
         Write-Host 'PASS: fresh installed Windows controller with no profiles'
         & (Join-Path $PSScriptRoot 'installed-vpn-hub.ps1') (Join-Path $installDir 'native\NEXUS-Desktop.exe')
     } finally {

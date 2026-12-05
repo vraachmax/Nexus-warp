@@ -45,3 +45,11 @@ The installed smoke test now rejects default layout overflow above 3 logical pix
 
 ### Layout gate correction
 The prior installed smoke test failed with 5 logical px of overflow on VPN Hub (300 + 408 + two 16px trailing margins, viewport 735). The final cards now have zero bottom margin, with more compact AI application tiles and footer. The 3px overflow threshold is unchanged; the smoke test additionally rejects visible cards outside the actual scroll viewport and reports failures for every page together. Screenshots and geometry are uploaded even on failure, but prerelease publication remains blocked by any failed test. This checks layout, not exact pixel equality with the reference.
+
+### Приложения AI Space
+
+В карточке «Мои приложения» нажмите «Добавить приложение». Для подготовленной и запущенной VM NEXUS открывает её Hyper-V консоль. Войдите в свою учётную запись Windows гостя, откройте диск NEXUS и запустите `WorkspaceApps.exe`. Если рабочее пространство уже было открыто до обновления, завершите работу гостевой Windows и снова откройте пространство для подключения нового ISO.
+
+В окне гостя есть Проводник и список «Мои приложения». Установку при необходимости выполните вручную в Windows гостя. Затем выберите EXE установленного приложения на локальном диске гостя. Запуск требует отдельного нажатия. «Убрать из списка» удаляет только запись текущего профиля. Каталог сохраняется в `%LOCALAPPDATA%\NexusWorkspace\apps.txt` внутри гостя. Хост не читает этот список. Claude и Codex на основном экране остаются непроверенными, пока их наличие не подтверждено в самой среде.
+
+Для ручной сборки ISO сначала соберите приложение на Windows командой `scripts/build-guest-apps.ps1` с .NET SDK 8 и reference assemblies .NET Framework 4.8. Передайте путь к `WorkspaceApps.exe` через `NEXUS_GUEST_APPS_EXE` либо поместите файл в корень checkout.

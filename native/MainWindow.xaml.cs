@@ -60,10 +60,16 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer tunTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool pollingTun, wireGuardStatusConfirmed;
     private readonly OrdinaryVpnConnection ordinaryVpn = new();
+    private readonly SpaceAppsEntry spaceApps;
     private string? vpnConnectionNotice;
     public MainWindow()
     {
         InitializeComponent();
+        spaceApps = new SpaceAppsEntry();
+        var apps = (System.Windows.Controls.StackPanel)AppsPanel.Child;
+        apps.Children.RemoveAt(apps.Children.Count - 1);
+        apps.Children.Add(spaceApps);
+        spaceApps.AddApp.Click += AddSpaceAppClick;
         ordinaryVpn.Changed += RenderVpnConnection;
         tunTimer.Tick += async (_,_) =>
         {
@@ -516,11 +522,36 @@ public partial class MainWindow : Window
         if (Remember.IsChecked == true) Link.Clear();
         Notice.Text = Str(result, "message");
         await Refresh();
+        OpenSpaceViewer();
+    });
+    private async void AddSpaceAppClick(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        spaceApps.Status.Text = "Проверяем гостевую Windows…";
+        var guest = await Api(new { action = "guest-apps-state" });
+        var state = Str(guest, "guest");
+        if (state != "ready")
+        {
+            spaceApps.Status.Text = state == "stopped" ? "Сначала откройте пространство."
+                : state == "viewer-missing" ? "Нужны средства управления Hyper-V."
+                : state == "media-missing" ? "Закройте гостевую Windows и снова откройте пространство."
+                : "Гостевая среда пока недоступна.";
+            return;
+        }
+
+        const string instruction = "В гостевой Windows откройте диск NEXUS, запустите WorkspaceApps.exe и выберите уже установленное приложение.";
+        spaceApps.Status.Text = "В гостевой Windows: диск NEXUS → WorkspaceApps.exe.";
+        if (MessageBox.Show(instruction, "Добавить приложение", MessageBoxButton.OKCancel,
+            MessageBoxImage.Information) == MessageBoxResult.OK)
+            OpenSpaceViewer();
+    }, () => spaceApps.Status.Text = "Не удалось открыть гостевую Windows. Проверьте состояние среды.");
+
+    private static void OpenSpaceViewer()
+    {
         var viewer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "vmconnect.exe");
         var start = new ProcessStartInfo(viewer) { UseShellExecute = true, Verb = "runas" };
         start.ArgumentList.Add("localhost"); start.ArgumentList.Add("NEXUS AI Workspace");
         Process.Start(start);
-    });
+    }
     private async void StopClick(object sender, RoutedEventArgs e) => await Run(async () => { var result = await Api(new { action = "stop" }); Notice.Text = Str(result, "message"); await Refresh(); });
     internal void CapturePages(string directory)
     {

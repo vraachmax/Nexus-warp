@@ -1,0 +1,15 @@
+<UserControl x:Class="Nexus.Desktop.SpaceAppsEntry"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ AutomationProperties.Name="Мои приложения">
+ <Grid Margin="0,1,8,0">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <StackPanel VerticalAlignment="Center">
+   <TextBlock Text="Мои приложения" FontWeight="SemiBold" FontSize="13"/>
+   <TextBlock x:Name="Status" AutomationProperties.AutomationId="SpaceAppsStatus" Text="Список хранится в гостевой Windows." Style="{StaticResource MutedText}"
+    FontSize="11" TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite"/>
+  </StackPanel>
+  <Button x:Name="AddApp" AutomationProperties.AutomationId="SpaceAddApp" Grid.Column="1" Content="Добавить приложение" AutomationProperties.Name="Добавить приложение"
+   FontSize="13" Padding="12,5" Margin="10,0,0,0" ToolTip="Открыть гостевую Windows для добавления приложения"/>
+ </Grid>
+</UserControl>
