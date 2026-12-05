@@ -171,10 +171,10 @@ internal sealed class ControllerTransport : IDisposable
         }
     }
 
-    public async Task<JsonElement> Request(string path, HttpMethod method, object? body = null)
+    public async Task<JsonElement> Request(string path, HttpMethod method, object? body = null, TimeSpan? wait = null)
     {
         if (!IsAuthorized) throw new InvalidOperationException("Разрешите управление системной службой.");
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(47));
+        using var timeout = new CancellationTokenSource(wait ?? TimeSpan.FromMinutes(47));
         await serial.WaitAsync(timeout.Token);
         try
         {
@@ -191,7 +191,9 @@ internal sealed class ControllerTransport : IDisposable
             using var doc = JsonDocument.Parse(response);
             var result = doc.RootElement.GetProperty("body");
             if (doc.RootElement.GetProperty("status").GetInt32() >= 400)
-                throw new InvalidOperationException(result.TryGetProperty("error", out var msg) ? msg.GetString() : "Ошибка контроллера.");
+                throw new ControllerRequestException(
+                    result.TryGetProperty("error", out var msg) ? msg.GetString() : "Ошибка контроллера.",
+                    result.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String ? code.GetString() : null);
             return result.Clone();
         }
         finally { serial.Release(); }

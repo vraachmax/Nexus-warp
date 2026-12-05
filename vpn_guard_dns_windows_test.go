@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const windowsIPUnicastIF = 31
+const windowsUnicastIF = 31
 
 var errUnexpectedDNS = errors.New("unexpected DNS response")
 
@@ -99,7 +99,7 @@ func physicalDNSDialer(t *testing.T, src net.IP, tcp bool) net.Dialer {
 			d.Control = func(_, _ string, conn syscall.RawConn) error {
 				var setErr error
 				err := conn.Control(func(fd uintptr) {
-					setErr = syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IP, windowsIPUnicastIF, index)
+					setErr = syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IP, windowsUnicastIF, index)
 				})
 				if err != nil {
 					return err
@@ -114,6 +114,25 @@ func physicalDNSDialer(t *testing.T, src net.IP, tcp bool) net.Dialer {
 	}
 	t.Fatal("physical test interface unavailable")
 	return net.Dialer{}
+}
+
+// Winsock takes an IPv6 interface index in host byte order. As in PR #23,
+// take it from Windows IPv6 metadata rather than Go's IPv4-preferred Index.
+func retryIPv6DNSDialer(t *testing.T, index int) net.Dialer {
+	t.Helper()
+	return net.Dialer{
+		Timeout:   3 * time.Second,
+		LocalAddr: &net.UDPAddr{IP: net.ParseIP("fd23:4e58:53::1")},
+		Control: func(_, _ string, conn syscall.RawConn) error {
+			var setErr error
+			if err := conn.Control(func(fd uintptr) {
+				setErr = syscall.SetsockoptInt(syscall.Handle(fd), syscall.IPPROTO_IPV6, windowsUnicastIF, index)
+			}); err != nil {
+				return err
+			}
+			return setErr
+		},
+	}
 }
 
 func openGuardDNS(t *testing.T, server string, src net.IP, marker string) guardDNSFlows {

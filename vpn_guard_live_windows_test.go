@@ -13,18 +13,23 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/windows"
 )
 
 // Opt-in only on a disposable Windows VM. Use the same probe implementation and
@@ -34,11 +39,19 @@ func TestProtectedRoundTrip(t *testing.T) {
 		t.Skip("requires disposable Windows runner")
 	}
 	for _, engine := range []string{"xray", "mihomo"} {
-		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine, false) })
+		t.Run(engine, func(t *testing.T) { checkProtectedRoundTrip(t, engine, false, "") })
 	}
-	t.Run("route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, "xray", true) })
+	t.Run("route-loss", func(t *testing.T) { checkProtectedRoundTrip(t, "xray", true, "") })
 }
-func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
+func TestGuardedReconnect(t *testing.T) {
+	if os.Getenv("NEXUS_GUARD_LIVE") != "1" {
+		t.Skip("requires disposable Windows runner")
+	}
+	for _, scenario := range []string{"success", "unavailable", "disconnect", "disconnect-in-flight", "disconnect-at-start", "pipe-status-disconnect"} {
+		t.Run(scenario, func(t *testing.T) { checkProtectedRoundTrip(t, "xray", false, scenario) })
+	}
+}
+func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool, retryScenario string) {
 	core, err := verifiedXrayCore()
 	if err != nil {
 		t.Fatal(err)
@@ -93,8 +106,15 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		t.Fatal(err)
 	}
 	nonce := hex.EncodeToString(challenge)
+	var denyHealth atomic.Bool
+	var rejectedHealth atomic.Int32
 	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
+			if denyHealth.Load() {
+				rejectedHealth.Add(1)
+				w.WriteHeader(503)
+				return
+			}
 			w.WriteHeader(204)
 			return
 		}
@@ -104,7 +124,8 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	origin.TLS = &tls.Config{Certificates: []tls.Certificate{pair}}
 	origin.StartTLS()
 	defer origin.Close()
-	echo, err := net.ListenPacket("udp4", origin.Listener.Addr().String())
+	// UDP has its own port allocation and exclusion ranges on Windows.
+	echo, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,10 +157,15 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	listener.Close()
 	// Xray's server-side Freedom outbound blocks loopback by default for
 	// Trojan clients. Allow only the temporary HTTPS/UDP origin after redirect.
-	originAddr := origin.Listener.Addr().(*net.TCPAddr)
-	forward := map[string]any{
-		"redirect":   originAddr.String(),
-		"finalRules": []any{map[string]any{"action": "allow", "ip": []string{originAddr.IP.String() + "/32"}, "port": originAddr.Port}},
+	fixtureOutbound := func(tag string, addr netip.AddrPort) map[string]any {
+		ip := addr.Addr().Unmap().String()
+		return map[string]any{
+			"tag": tag, "protocol": "freedom", "sendThrough": ip,
+			"settings": map[string]any{
+				"redirect":   net.JoinHostPort(ip, fmt.Sprint(addr.Port())),
+				"finalRules": []any{map[string]any{"action": "allow", "ip": []string{ip + "/32"}, "port": addr.Port()}},
+			},
+		}
 	}
 	peer := map[string]any{
 		"log": map[string]string{"loglevel": "info"},
@@ -150,11 +176,12 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 		}},
 		"outbounds": []any{
 			map[string]string{"tag": "discard", "protocol": "blackhole"},
-			map[string]any{"tag": "origin", "protocol": "freedom", "sendThrough": originAddr.IP.String(), "settings": forward},
+			fixtureOutbound("https-origin", origin.Listener.Addr().(*net.TCPAddr).AddrPort()),
+			fixtureOutbound("udp-origin", echo.LocalAddr().(*net.UDPAddr).AddrPort()),
 		},
 		"routing": map[string]any{"rules": []any{
-			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "tcp", "port": 443, "outboundTag": "origin"},
-			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "udp", "port": 18443, "outboundTag": "origin"},
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "tcp", "port": 443, "outboundTag": "https-origin"},
+			map[string]any{"type": "field", "ip": []string{target.String() + "/32", target6.String() + "/128"}, "network": "udp", "port": 18443, "outboundTag": "udp-origin"},
 		}},
 	}
 	if engine == "mihomo" {
@@ -215,35 +242,142 @@ func checkProtectedRoundTrip(t *testing.T, engine string, routeLoss bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dnsServer := guardResolver(t, endpoint)
+	var physicalDNS guardDNSFlows
 	scenario := engine
 	if routeLoss {
 		scenario = "route-loss"
 	}
-	physicalDNS := openGuardDNS(t, dnsServer, endpoint, scenario+"-before")
+	var dnsServer string
+	if retryScenario == "" {
+		dnsServer = guardResolver(t, endpoint)
+		physicalDNS = openGuardDNS(t, dnsServer, endpoint, scenario+"-before")
+	}
+	var retryDNS net.Conn
+	var openRetryDNS func(string) net.Conn
+	dnsMode := os.Getenv("NEXUS_GUARD_RETRY_DNS")
+	dnsFamily, dnsMarker := "IPv4", "retry"
+	if retryScenario == "disconnect-in-flight" && (dnsMode == "1" || dnsMode == "6") {
+		var dial net.Dialer
+		network, resolver := "udp4", "198.19.64.2:53"
+		if dnsMode == "6" {
+			index, err := strconv.Atoi(os.Getenv("NEXUS_GUARD_RETRY_DNS6_IFINDEX"))
+			if err != nil || index <= 0 {
+				t.Fatal("missing isolated IPv6 interface index")
+			}
+			dial = retryIPv6DNSDialer(t, index)
+			network, resolver = "udp6", "[fd23:4e58:53::2]:53"
+			dnsFamily, dnsMarker = "IPv6", "retry6"
+		} else {
+			dial = physicalDNSDialer(t, net.IPv4(198, 19, 64, 1), false)
+		}
+		openRetryDNS = func(phase string) net.Conn {
+			c, err := dial.Dial(network, resolver)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			if err := exchangeGuardDNS(c, false, dnsMarker+"-"+phase); err != nil {
+				t.Fatalf("%s UDP DNS %s control: %v", dnsFamily, phase, err)
+			}
+			t.Logf("%s UDP DNS %s control: matching synthetic reply", dnsFamily, phase)
+			return c
+		}
+		retryDNS = openRetryDNS("before")
+	}
 	recoveryRoot = t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 55*time.Second)
 	defer cancel()
+	var retryProbe atomic.Bool
+	var unexpectedPolicy atomic.Bool
+	probeReady := make(chan struct{}, 1)
+	probeCancelled := make(chan error, 1)
 	probe := func(ctx context.Context, s *tunSession) (int, error) {
-		return probeTunURL(ctx, s, "https://"+target.String()+"/health")
+		if retryScenario != "" && s.reconnect == nil {
+			retryProbe.Store(true)
+			count, err := registeredGuardFilters()
+			if err != nil || count != 5 {
+				unexpectedPolicy.Store(true)
+			}
+		}
+		delay, err := probeTunURL(ctx, s, "https://"+target.String()+"/health")
+		if (retryScenario == "disconnect-in-flight" || retryScenario == "pipe-status-disconnect") && s.reconnect == nil && err == nil {
+			if retryDNS != nil {
+				// This callback runs before the replacement can bind permits.
+				err := exchangeGuardDNS(retryDNS, false, dnsMarker+"-during")
+				var socketErr *net.OpError
+				if !errors.As(err, &socketErr) {
+					t.Errorf("%s UDP DNS during retry: expected socket denial or timeout, got %v", dnsFamily, err)
+				} else {
+					t.Logf("%s UDP DNS during retry, socket result: %v", dnsFamily, err)
+				}
+				if ctx.Err() != nil || checkReconnectBase() != nil {
+					unexpectedPolicy.Store(true)
+				}
+			}
+			probeReady <- struct{}{}
+			<-ctx.Done()
+			if retryScenario == "pipe-status-disconnect" && checkReconnectBase() != nil {
+				unexpectedPolicy.Store(true)
+			}
+			probeCancelled <- ctx.Err()
+			// Deliver the successful probe even after cancellation to verify
+			// that a late success cannot authorize the replacement.
+		}
+		return delay, err
+	}
+	owner := "owner"
+	if retryScenario == "pipe-status-disconnect" {
+		user, err := windows.GetCurrentProcessToken().GetTokenUser()
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner = user.User.Sid.String()
 	}
 	tunMu.Lock()
-	err = startTunLocked(ctx, catalogOwnerRoot(recoveryRoot, "owner"), "owner", "test", "test", node, false, true, engine, probe)
+	err = launchTunLocked(ctx, catalogOwnerRoot(recoveryRoot, owner), owner, "test", "test", node, false, true, engine, probe, nil, retryScenario != "")
 	s := currentTun
 	tunMu.Unlock()
 	defer func() {
 		tunMu.Lock()
 		defer tunMu.Unlock()
+		cancelTunReconnectLocked(owner)
 		if currentTun != nil {
-			_ = stopTunLocked(currentTun, "owner")
+			_ = stopTunLocked(currentTun, owner)
 		}
-		recoverTunFor(recoveryRoot, "owner")
+		recoverTunFor(recoveryRoot, owner)
 		if recoveryPending {
 			t.Error(recoveryNotice)
 		}
 	}()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if retryScenario != "" {
+		if retryScenario == "unavailable" {
+			denyHealth.Store(true)
+		}
+		if retryScenario == "disconnect-in-flight" {
+			checkDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
+			if openRetryDNS != nil {
+				openRetryDNS("after").Close()
+			}
+		} else if retryScenario == "pipe-status-disconnect" {
+			checkPipeDisconnectDuringReplacement(t, s, probeReady, probeCancelled)
+		} else if retryScenario == "disconnect-at-start" {
+			checkDisconnectAtReplacementStart(t, s)
+		} else {
+			checkGuardedReconnect(t, s, retryScenario, filepath.Join(filepath.Dir(core), "NexusWfpGuard.exe"))
+		}
+		if unexpectedPolicy.Load() {
+			t.Fatal("base policy was not the sole WFP policy during the replacement HTTPS probe")
+		}
+		if retryProbe.Load() != (retryScenario != "disconnect" && retryScenario != "disconnect-at-start") {
+			t.Fatal("unexpected replacement probe state")
+		}
+		if retryScenario == "unavailable" && rejectedHealth.Load() == 0 {
+			t.Fatal("replacement never reached the controlled health origin")
+		}
+		return
 	}
 	physicalDNS.requireBlocked(t, scenario+"-active")
 	checkNewPhysicalDNSBlocked(t, scenario+"-active", dnsServer, endpoint)

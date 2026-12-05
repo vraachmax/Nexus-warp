@@ -80,8 +80,9 @@ static DWORD add(HANDLE engine,unsigned index,bool v6,bool allow,std::vector<FWP
  if(e){FwpmTransactionAbort0(engine);return e;}
  e=FwpmTransactionCommit0(engine);if(e)FwpmTransactionAbort0(engine);return e;
 }
-static DWORD inspect(HANDLE engine,int &count){
+static DWORD inspect(HANDLE engine,int &count,unsigned *mask=nullptr){
  count=0;
+ if(mask)*mask=0;
  for(unsigned i=0;i<8;++i){
   GUID key=ruleKey(i);FWPM_FILTER0 *f=nullptr;
   DWORD e=FwpmFilterGetByKey0(engine,&key,&f);
@@ -89,6 +90,7 @@ static DWORD inspect(HANDLE engine,int &count){
   if(e)return e;
   bool valid=f&&IsEqualGUID(f->subLayerKey,sub)&&(f->flags&FWPM_FILTER_FLAG_PERSISTENT);
   FwpmFreeMemory0(reinterpret_cast<void**>(&f));if(!valid)return ERROR_INVALID_DATA;++count;
+  if(mask)*mask|=1u<<i;
  }
  return ERROR_SUCCESS;
 }
@@ -188,6 +190,17 @@ static DWORD revokeTun(HANDLE engine){
  if(e){FwpmTransactionAbort0(engine);return e;}
  return FwpmTransactionCommit0(engine);
 }
+// Require both deny filters, both loopback permits, exactly one endpoint
+// permit, and neither of the two TUN permits.
+static DWORD checkBase(HANDLE engine){
+ DWORD e=FwpmTransactionBegin0(engine,FWPM_TXN_READ_ONLY);if(e)return e;
+ int count=0;
+ unsigned mask=0;
+ e=inspect(engine,count,&mask);
+ if(!e && mask!=0x37 && mask!=0x73)e=ERROR_INVALID_STATE;
+ if(e){FwpmTransactionAbort0(engine);return e;}
+ return FwpmTransactionCommit0(engine);
+}
 static DWORD bindTun(HANDLE engine){
  NET_LUID luid{};
  DWORD e=ConvertInterfaceAliasToLuid(L"NexusVPN",&luid);
@@ -209,6 +222,7 @@ int wmain(int argc,wchar_t **argv){
  if(e)return 1;
  if(argc==6 && !wcscmp(argv[1],L"arm"))e=arm(engine,argv+2);
  else if(argc==2 && !wcscmp(argv[1],L"revoke-tun"))e=revokeTun(engine);
+ else if(argc==2 && !wcscmp(argv[1],L"check-base"))e=checkBase(engine);
  else if(argc==2 && !wcscmp(argv[1],L"bind"))e=bindTun(engine);
  else if(argc==2 && !wcscmp(argv[1],L"status")){int count=0;e=inspect(engine,count);if(!e)std::printf("%d\n",count);}
  else if(argc==2 && !wcscmp(argv[1],L"clear"))e=clear(engine);

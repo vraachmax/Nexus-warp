@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../native/OrdinaryVpnConnection.cs" Link="OrdinaryVpnConnection.cs" />
+    <Compile Include="../../../native/LocalProfileImport.cs" Link="LocalProfileImport.cs" />
+  </ItemGroup>
+</Project>
