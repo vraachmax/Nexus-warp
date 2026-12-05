@@ -286,12 +286,14 @@ function Assert-Selection([string]$ExpectedLabel) {
     $null = Wait-Ui 'selected profile in installed window' {
         $list = Find-Id $window 'VpnProfiles'
         $selected = Find-Id $window 'SelectedVpn'
-        if (!$list -or !$selected -or $selected.Current.Name -ne $selection) { return }
+        if (!$list -or !$selected -or $selected.Current.Name -cne $selection) { return }
         $items = $list.FindAll([System.Windows.Automation.TreeScope]::Children,
             [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,
                 [System.Windows.Automation.ControlType]::ListItem))
-        $picked = @($list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern).GetSelection())
-        if ($items.Count -eq 1 -and $picked.Count -eq 1 -and $picked[0].Current.Name -like "*$selection*$ExpectedLabel*") { $selected }
+        $pattern = $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+        $picked = @($pattern.Current.GetSelection())
+        if ($items.Count -eq 1 -and $picked.Count -eq 1 -and $items[0].Equals($picked[0]) -and
+            $picked[0].Current.Name -like "*$selection*$ExpectedLabel*") { $selected }
     }
 }
 
@@ -355,11 +357,13 @@ AllowedIPs = 192.0.2.0/24
     Import-ThroughDialog $valid
     Assert-Feedback 'Профиль с таким именем уже есть. Выберите его или переименуйте файл.'
     Assert-Selection 'статус не проверен'
+    if (Test-Path -LiteralPath $marker) { throw 'Duplicate import initiated a connect' }
+    Write-Host 'PASS: installed WPF duplicate feedback retained the one selected profile without connecting'
     Import-ThroughDialog $invalid
     Assert-Feedback 'Проверьте формат WireGuard и имя файла (1–15 латинских букв, цифр, _ или -).'
     Assert-Selection 'статус не проверен'
-    if (Test-Path -LiteralPath $marker) { throw 'Duplicate or rejected import initiated a connect' }
-    Write-Host 'PASS: installed WPF duplicate and rejected-file feedback retained the selection and omitted input'
+    if (Test-Path -LiteralPath $marker) { throw 'Malformed import initiated a connect' }
+    Write-Host 'PASS: installed WPF malformed-file feedback omitted input and retained the one selected profile without connecting'
 
     $connect = Wait-Ui 'enabled explicit Connect button' {
         $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) 'Подключить'
