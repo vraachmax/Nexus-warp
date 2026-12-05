@@ -19,6 +19,52 @@ public static class VpnHubDialogs {
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int maximum);
+    [DllImport("user32.dll")] private static extern IntPtr GetDlgItem(IntPtr dialog, int id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr SendText(IntPtr hwnd, uint message, IntPtr wParam, string text, uint flags, uint timeout, out UIntPtr result);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)]
+    private static extern IntPtr ClickButton(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out UIntPtr result);
+
+    private static bool IsControl(IntPtr hwnd, uint pid, string cls) {
+        uint actual;
+        GetWindowThreadProcessId(hwnd, out actual);
+        var name = new StringBuilder(128);
+        return actual == pid && IsWindowVisible(hwnd) && IsWindowEnabled(hwnd)
+            && GetClassName(hwnd, name, name.Capacity) != 0 && name.ToString() == cls;
+    }
+
+    private static IntPtr UniqueChild(IntPtr parent, string cls) {
+        IntPtr child = FindWindowEx(parent, IntPtr.Zero, cls, null);
+        return child != IntPtr.Zero && FindWindowEx(parent, child, cls, null) == IntPtr.Zero
+            ? child : IntPtr.Zero;
+    }
+
+    // The runner exposes these native widgets as UIA Pane nodes with no
+    // patterns. Set and click the real controls in the witnessed hierarchy.
+    public static bool TryOpenFile(IntPtr main, IntPtr dialog, uint pid, string path) {
+        bool associated = false;
+        foreach (var window in Inspect(main, pid)) {
+            if (window.Handle == dialog && window.Visible && window.Dialog && (window.Owned || window.OnAppThread))
+                associated = true;
+        }
+        if (!associated) throw new InvalidOperationException("Native picker association changed");
+        IntPtr host = GetDlgItem(dialog, 1148);
+        if (!IsControl(host, pid, "ComboBoxEx32")) return false;
+        IntPtr combo = UniqueChild(host, "ComboBox");
+        if (!IsControl(combo, pid, "ComboBox")) return false;
+        IntPtr entry = UniqueChild(combo, "Edit");
+        IntPtr open = GetDlgItem(dialog, 1);
+        if (!IsControl(entry, pid, "Edit") || !IsControl(open, pid, "Button")) return false;
+
+        const uint abortIfHung = 0x0002;
+        UIntPtr result;
+        if (SendText(entry, 0x000C, IntPtr.Zero, path, abortIfHung, 3000, out result) == IntPtr.Zero
+            || result == UIntPtr.Zero) throw new InvalidOperationException("Native filename control rejected input");
+        if (ClickButton(open, 0x00F5, IntPtr.Zero, IntPtr.Zero, abortIfHung, 3000, out result) == IntPtr.Zero)
+            throw new InvalidOperationException("Native Open control did not respond");
+        return true;
+    }
 
     public sealed class WindowInfo {
         public IntPtr Handle;
@@ -210,25 +256,15 @@ function Import-ThroughDialog([string]$Path) {
         Write-PickerTree $dialog $gui.Id
         $script:pickerTreeLogged = $true
     }
-    $entry = Wait-Ui 'file name field' {
-        $edit = Find-Id $dialog '1001'
-        if ($edit -and $edit.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { $edit }
-        else {
-            $hostField = Find-Id $dialog '1148'
-            if (!$hostField) { $hostField = Find-Id $dialog 'FileNameControlHost' }
-            if ($hostField) {
-                if ($hostField.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) { $hostField }
-                else {
-                    $condition = [System.Windows.Automation.PropertyCondition]::new(
-                        [System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Edit)
-                    $hostField.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
-                }
-            }
-        }
+    $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
+    $null = Wait-Ui 'native filename and Open controls' {
+        [VpnHubDialogs]::TryOpenFile($mainHandle, $dialogHandle, $gui.Id, $Path)
     }
-    $entry.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($Path)
-    $open = Wait-Ui 'file dialog Open button' { Find-Id $dialog '1' }
-    Invoke-Button $open
+    $null = Wait-Ui 'owned picker closed after clicking Open' {
+        -not ([VpnHubDialogs]::Inspect($mainHandle, $gui.Id) |
+            Where-Object { $_.Handle -eq $dialogHandle -and $_.Visible })
+    }
+    Write-Host 'PASS: entered the synthetic filename in the native Edit and submitted with Open'
     if (!$script:invocationComplete) {
         if (!$pending.AsyncWaitHandle.WaitOne(5000)) { throw 'Import button invocation did not complete' }
         Complete-ImportInvocation $pending
