@@ -52,21 +52,22 @@ namespace Nexus.GuestApps
             finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
-        internal static string Normalize(string path)
+        internal static string Normalize(string path, bool allowMsi = false)
         {
             if (string.IsNullOrEmpty(path) || path.Length > 240 || path.Length < 7 ||
                 path[1] != ':' || path[2] != '\\' || path.IndexOf(':', 2) >= 0 ||
                 path.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || path.Any(char.IsControl) ||
-                !string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase))
+                (!string.Equals(Path.GetExtension(path), ".exe", StringComparison.OrdinalIgnoreCase) &&
+                 !(allowMsi && string.Equals(Path.GetExtension(path), ".msi", StringComparison.OrdinalIgnoreCase))))
                 throw new ArgumentException();
             return Path.GetFullPath(path);
         }
 
-        internal static bool Available(string path)
+        internal static bool Available(string path, bool allowMsi = false)
         {
             try
             {
-                path = Normalize(path);
+                path = Normalize(path, allowMsi);
                 if (new DriveInfo(Path.GetPathRoot(path)).DriveType != DriveType.Fixed) return false;
                 for (string part = path; part != null; part = Path.GetDirectoryName(part))
                     if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0) return false;

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Management;
+using System.Linq;
 using System.Security.Principal;
 using System.Threading;
 using System.Windows;
@@ -86,7 +87,7 @@ namespace Nexus.GuestApps
         {
             this.catalog = catalog;
             Title = "NEXUS · Приложения AI Space";
-            Width = 680; Height = 490; MinWidth = 540; MinHeight = 410;
+            Width = 700; Height = 580; MinWidth = 540; MinHeight = 410;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             Background = Canvas; Foreground = Fore; FontFamily = new FontFamily("Segoe UI");
             var body = new StackPanel { Margin = new Thickness(22) };
@@ -104,6 +105,19 @@ namespace Nexus.GuestApps
 
             var myApps = new StackPanel();
             myApps.Children.Add(new TextBlock { Text = "Мои приложения", FontWeight = FontWeights.SemiBold, FontSize = 16 });
+            myApps.Children.Add(new TextBlock { Text = "Выберите установщик в госте, завершите установку и добавьте EXE приложения.",
+                Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+            var installActions = new WrapPanel();
+            var install = MakeButton("Выбрать установщик…", Install, true);
+            installActions.Children.Add(install);
+            var browser = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }
+                .Select(folder => Environment.GetFolderPath(folder))
+                .Where(folder => !string.IsNullOrEmpty(folder))
+                .Select(folder => Path.Combine(folder, "Microsoft", "Edge", "Application", "msedge.exe"))
+                .FirstOrDefault(path => AppCatalog.Available(path));
+            if (browser != null)
+                installActions.Children.Add(MakeButton("Открыть браузер гостя", () => OpenBrowser(browser), false));
+            myApps.Children.Add(installActions);
             list.Background = Canvas; list.Foreground = Fore; list.BorderBrush = Line;
             list.Margin = new Thickness(0, 8, 0, 6);
             AutomationProperties.SetName(list, "Мои приложения");
@@ -120,7 +134,7 @@ namespace Nexus.GuestApps
             myApps.Children.Add(status);
             body.Children.Add(WrapCard(myApps));
             Reload(null);
-            Loaded += (_, __) => add.Focus();
+            Loaded += (_, __) => install.Focus();
         }
 
         private void Reload(string selected)
@@ -140,6 +154,36 @@ namespace Nexus.GuestApps
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException)
             { status.Text = "Не удалось прочитать список приложений."; }
             UpdateButtons();
+        }
+
+        private void Install()
+        {
+            var picker = new OpenFileDialog { Filter = "Установщики Windows (*.exe;*.msi)|*.exe;*.msi",
+                CheckFileExists = true, Multiselect = false, DereferenceLinks = false,
+                Title = "Выберите установщик на диске гостя" };
+            if (picker.ShowDialog(this) != true) return;
+            try
+            {
+                if (GuestInstaller.Start(picker.FileName, () => MessageBox.Show(this,
+                    "Открыть установщик «" + Path.GetFileName(picker.FileName) + "» в гостевой Windows? Продолжение установки подтверждается в окне установщика.",
+                    Title, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes,
+                    start => Process.Start(start)))
+                    status.Text = "Установщик открыт. После завершения выберите EXE установленного приложения.";
+            }
+            catch (ArgumentException) { status.Text = "Выберите файл EXE или MSI на локальном диске гостя."; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.ComponentModel.Win32Exception)
+            { status.Text = "Windows не открыла установщик."; }
+        }
+
+        private void OpenBrowser(string path)
+        {
+            if (!AppCatalog.Available(path)) { status.Text = "Браузер гостя недоступен."; return; }
+            try
+            {
+                Process.Start(new ProcessStartInfo(path, "about:blank") { UseShellExecute = false,
+                    WorkingDirectory = Path.GetDirectoryName(path) });
+            }
+            catch (System.ComponentModel.Win32Exception) { status.Text = "Windows не смогла открыть браузер."; }
         }
 
         private void Add()

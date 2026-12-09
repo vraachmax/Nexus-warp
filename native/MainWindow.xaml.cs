@@ -60,15 +60,25 @@ public partial class MainWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer tunTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     private bool pollingTun, wireGuardStatusConfirmed;
     private readonly OrdinaryVpnConnection ordinaryVpn = new();
-    private readonly SpaceAppsEntry spaceApps;
+    private readonly System.Windows.Controls.TextBlock spaceAppsStatus;
     private string? vpnConnectionNotice;
     public MainWindow()
     {
         InitializeComponent();
-        spaceApps = new SpaceAppsEntry();
         var apps = (System.Windows.Controls.StackPanel)AppsPanel.Child;
-        apps.Children.RemoveAt(apps.Children.Count - 1);
-        apps.Children.Add(spaceApps);
+        var title = (System.Windows.Controls.StackPanel)apps.Children[0];
+        var header = new System.Windows.Controls.DockPanel { Margin = title.Margin };
+        title.Margin = new Thickness(0);
+        apps.Children.RemoveAt(0);
+        var spaceApps = new SpaceAppsEntry();
+        System.Windows.Controls.DockPanel.SetDock(spaceApps, System.Windows.Controls.Dock.Right);
+        header.Children.Add(spaceApps);
+        header.Children.Add(title);
+        apps.Children.Insert(0, header);
+        spaceAppsStatus = (System.Windows.Controls.TextBlock)apps.Children[apps.Children.Count - 1];
+        spaceAppsStatus.Text = "Мои приложения хранятся в гостевой Windows.";
+        System.Windows.Automation.AutomationProperties.SetAutomationId(spaceAppsStatus, "SpaceAppsStatus");
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(spaceAppsStatus, System.Windows.Automation.AutomationLiveSetting.Polite);
         spaceApps.AddApp.Click += AddSpaceAppClick;
         ordinaryVpn.Changed += RenderVpnConnection;
         tunTimer.Tick += async (_,_) =>
@@ -526,24 +536,24 @@ public partial class MainWindow : Window
     });
     private async void AddSpaceAppClick(object sender, RoutedEventArgs e) => await Run(async () =>
     {
-        spaceApps.Status.Text = "Проверяем гостевую Windows…";
+        spaceAppsStatus.Text = "Проверяем гостевую Windows…";
         var guest = await Api(new { action = "state", guestApps = true });
         var state = Str(guest, "guest");
         if (state != "ready")
         {
-            spaceApps.Status.Text = state == "stopped" ? "Сначала откройте пространство."
+            spaceAppsStatus.Text = state == "stopped" ? "Сначала откройте пространство."
                 : state == "viewer-missing" ? "Нужны средства управления Hyper-V."
                 : state == "media-missing" ? "Закройте гостевую Windows и снова откройте пространство."
                 : "Гостевая среда пока недоступна.";
             return;
         }
 
-        const string instruction = "В гостевой Windows откройте диск NEXUS, запустите WorkspaceApps.exe и выберите уже установленное приложение.";
-        spaceApps.Status.Text = "В гостевой Windows: диск NEXUS → WorkspaceApps.exe.";
+        const string instruction = "В гостевой Windows откройте диск NEXUS, запустите WorkspaceApps.exe и выберите локальный установщик или EXE уже установленного приложения.";
+        spaceAppsStatus.Text = "В гостевой Windows: диск NEXUS → WorkspaceApps.exe.";
         if (MessageBox.Show(instruction, "Добавить приложение", MessageBoxButton.OKCancel,
             MessageBoxImage.Information) == MessageBoxResult.OK)
             OpenSpaceViewer();
-    }, () => spaceApps.Status.Text = "Не удалось открыть гостевую Windows. Проверьте состояние среды.");
+    }, () => spaceAppsStatus.Text = "Не удалось открыть гостевую Windows. Проверьте состояние среды.");
 
     private static void OpenSpaceViewer()
     {

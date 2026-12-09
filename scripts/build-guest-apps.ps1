@@ -8,7 +8,7 @@ $framework = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\
 $references = @('mscorlib.dll','System.dll','System.Core.dll','System.Management.dll','WindowsBase.dll',
     'PresentationCore.dll','PresentationFramework.dll','System.Xaml.dll','UIAutomationTypes.dll') |
     ForEach-Object { "/reference:$(Join-Path $framework $_)" }
-$sources = @((Join-Path $root 'guest\apps\AppCatalog.cs'), (Join-Path $root 'guest\apps\WorkspaceApps.cs'))
+$sources = @((Join-Path $root 'guest\apps\AppCatalog.cs'), (Join-Path $root 'guest\apps\WorkspaceApps.cs'), (Join-Path $root 'guest\apps\GuestInstaller.cs'))
 & $dotnet exec $compiler /noconfig /nostdlib+ /nologo /optimize+ /codepage:65001 /target:winexe "/out:$Output" $references $sources
 if ($LASTEXITCODE -ne 0) { throw 'Guest App Manager compile failed' }
 if ($Verify) {
