@@ -252,6 +252,21 @@ try {
     }
     if ($rejectedCatalog.status -ne 400 -or $rejectedCatalog.body.code -ne 'catalog-input' -or
         $rejectedCatalog.body.error -like '*fixture-unsupported-format*') { throw 'Expected a safe import diagnostic' }
+    $validPreview = Invoke-Controller 'api/subscription-preview' 'POST' @{
+        link='vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tls#REDACTION_SENTINEL';consent=$true
+    }
+    $rejectedLink = 'vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tls&type=fixture-unknown#REDACTION_SENTINEL'
+    $rejectedPreview = Invoke-Controller 'api/subscription-preview' 'POST' @{link=$rejectedLink;consent=$true}
+    $rejectedTransport = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='import';link=$rejectedLink;consent=$true}
+    if ($validPreview.status -ne 200 -or $validPreview.body.diagnostic.importable -ne 1 -or $validPreview.body.connected -ne $false -or
+        $rejectedPreview.status -ne 400 -or $rejectedTransport.status -ne 400 -or
+        $rejectedPreview.body.diagnostic.reason -ne 'no-valid-servers' -or
+        $rejectedPreview.body.diagnostic.unsupportedTransport -ne 1 -or
+        $rejectedTransport.body.diagnostic.unsupportedTransport -ne 1 -or
+        ($validPreview,$rejectedPreview,$rejectedTransport | ConvertTo-Json -Depth 8) -match 'REDACTION_SENTINEL|diagnostic-fixture|12345678') {
+        throw 'Redacted preview/import diagnostics did not agree'
+    }
+    Write-Host 'PASS: installed Named Pipe preview and import agree on rejected transport; accepted preview and failure diagnostics are redacted'
     $afterRejection = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
     if ($afterRejection.status -ne 200 -or $afterRejection.body.sources.Count -ne $listed.body.sources.Count -or
         $afterRejection.body.nodes.Count -ne $listed.body.nodes.Count -or
@@ -277,10 +292,11 @@ try {
     foreach ($screen in @('vpn.png','space.png','settings.png','vpn-fit.png','space-fit.png','settings-fit.png')) {
         if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing WPF screen $screen" }
     }
-    foreach ($screen in @('vpn-subscription-pending.png','vpn-subscription-failure.png','vpn-subscription-large.png')) {
+    foreach ($screen in @('vpn-subscription-pending.png','vpn-subscription-failure.png','vpn-subscription-large.png','vpn-subscription-diagnostic.png')) {
         if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing installed subscription fixture screen $screen" }
     }
     Write-Host 'PASS: installed WPF subscription DTO fixture rendered regions, kept the catalog interactive while pending, preserved selection after partial/rejected replies, and rendered 2000 entries without connecting'
+    Write-Host 'PASS: installed WPF renders matching redacted preview and import diagnostics and rejects out-of-range counts'
     $layoutFailures = @()
     foreach ($page in @('vpn','space','settings')) {
         $layoutPath = Join-Path $screens "$page-layout.json"

@@ -12,7 +12,7 @@ func TestAutomaticTunEngine(t *testing.T){
  }{
   n,e:=desktopNode(tc.link);if e!=nil{t.Fatal(e)}
   if got:=selectTunEngine(n);got!=tc.want{t.Fatalf("engine = %s; want %s",got,tc.want)}
-  _,rows,skipped:=catalogNodes([]string{tc.link})
+  _,rows,skipped, _:=catalogNodes([]string{tc.link})
   if skipped!=0||len(rows)!=1||rows[0]["engine"]!=tc.want{t.Fatal("catalog engine mismatch")}
  }
 }

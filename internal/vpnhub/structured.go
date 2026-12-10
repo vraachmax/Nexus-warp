@@ -149,14 +149,14 @@ func StructuredLinks(body string)([]string,int,error){
  body=strings.TrimSpace(body)
  var roots []json.RawMessage
  if strings.HasPrefix(body,"["){if json.Unmarshal([]byte(body),&roots)!=nil{return nil,0,ErrSubscription}}else{roots=[]json.RawMessage{json.RawMessage(body)}}
- if len(roots)>1000{return nil,0,ErrSubscription}
+ if len(roots)>1000{return nil,0,ErrCatalogRowLimit}
  out:=[]string{};skipped,total:=0,0
  for _,raw:=range roots{
   root:=obj(raw);if root==nil{return nil,0,ErrSubscription}
   entries:=list(root["outbounds"])
   if len(entries)==0{skipped++;continue}
   for _,entry:=range entries{
-   total++;if total>1000{return nil,0,ErrSubscription}
+   total++;if total>1000{return nil,0,ErrCatalogRowLimit}
    o:=obj(entry);if o==nil{skipped++;continue}
    var link string;var ok bool
    if len(o["protocol"])>0 && len(o["type"])==0{link,ok=xrayLink(o,str(root,"remarks"))}else if len(o["type"])>0&&len(o["protocol"])==0{link,ok=singLink(o,"")}
@@ -167,27 +167,22 @@ func StructuredLinks(body string)([]string,int,error){
  return out,skipped,nil
 }
 
-// CatalogSubscriptionNodes keeps the legacy inspector stable, while exposing
-// supported JSON adapters to the actual catalog and accounting for skipped rows.
-func CatalogSubscriptionNodes(ctx context.Context,link string)([]string,int,error){
+// FetchCatalogCandidates performs the existing authorized request once.
+func FetchCatalogCandidates(ctx context.Context, link string) (CatalogCandidates, error) {
  body, err := fetchSubscription(ctx, link)
- if err != nil { return nil, 0, &CatalogSubscriptionError{Phase: "fetch", Err: err} }
- lines, skipped, err := CatalogBodyLinks(body)
- if err != nil { return nil, skipped, &CatalogSubscriptionError{Phase: "content", Err: err} }
- return lines, skipped, nil
+ if err != nil { return CatalogCandidates{}, &CatalogSubscriptionError{Err: err} }
+ return ParseCatalogBody(body)
 }
-// CatalogSubscriptionError identifies the failed phase without exposing response data.
+
+// CatalogSubscriptionError identifies a failed fetch without exposing response data.
 type CatalogSubscriptionError struct {
- Phase string
  Err error
 }
 
 func (e *CatalogSubscriptionError) Error() string { return e.Err.Error() }
 func (e *CatalogSubscriptionError) Unwrap() error { return e.Err }
 
-func CatalogBodyLinks(body string)([]string,int,error){
- decoded,err:=decodeSubscriptionBody(body);if err!=nil{return nil,0,err}
- if clashCandidate(decoded){return ClashLinks(decoded)}
- if strings.HasPrefix(decoded,"{")||strings.HasPrefix(decoded,"["){return StructuredLinks(decoded)}
- return parseLineSubscription(decoded)
+func CatalogBodyLinks(body string) ([]string, int, error) {
+ result, err := ParseCatalogBody(body)
+ return result.Lines, result.Skipped, err
 }

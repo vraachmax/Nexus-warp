@@ -121,9 +121,8 @@ func fetchSubscriptionResponse(ctx context.Context, link string) (string, http.H
 		return "", nil, fmt.Errorf("Сервер подписки вернул HTTP %d. Проверьте срок действия, разрешённые клиенты и лимит устройств", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscription+1))
-	if err != nil || len(body) > maxSubscription {
-		return "", nil, ErrSubscription
-	}
+	if len(body) > maxSubscription { return "", nil, ErrCatalogBodyLimit }
+	if err != nil { return "", nil, ErrSubscription }
 	return string(body), resp.Header.Clone(), nil
 }
 
@@ -162,7 +161,7 @@ func parseLineSubscription(body string) ([]string, int, error) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") { continue }
 		total++
-		if total > 1000 { return nil, 0, ErrSubscription }
+		if total > 1000 { return nil, 0, ErrCatalogRowLimit }
 		normalized, err := NormalizeImport(line)
 		if err != nil { skipped++; continue }
 		d, err := InspectLink(normalized)

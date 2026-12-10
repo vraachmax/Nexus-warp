@@ -23,7 +23,7 @@ func largeSubscriptionCatalog(t *testing.T) savedCatalog {
 		if err != nil || len(parsed) != len(lines) || unsupported != 0 {
 			t.Fatal("synthetic HTTPS response body did not parse")
 		}
-		_, rows, skipped := catalogNodes(parsed)
+		_, rows, skipped, _ := catalogNodes(parsed)
 		if len(rows) != len(lines) || skipped != 0 {
 			t.Fatal("synthetic supported servers did not all parse")
 		}

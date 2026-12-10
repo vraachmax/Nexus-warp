@@ -15,8 +15,6 @@ import (
 	"nexus-connect/internal/nexuscrypt"
 )
 
-var errNoCatalogNodes = errors.New("Нет поддерживаемых сетевым движком узлов")
-
 // Both modes use the same canonical parser and IDs. Import never starts
 // a tunnel, modifies system routes, changes the AI pin or creates a VM.
 func loadNodeCatalog(ctx context.Context, root, link string, deviceID bool) (string, map[string]map[string]any, []map[string]string, int, error) {
@@ -25,31 +23,26 @@ func loadNodeCatalog(ctx context.Context, root, link string, deviceID bool) (str
 	if vpnhub.IsHappEncrypted(normalized) { return "", nil, nil, 0, vpnhub.ErrEncryptedHapp }
 	resolved := normalized
 	if nexuscrypt.IsLink(normalized) { resolved, err = openCryptSubscription(root,normalized); if err!=nil{return "",nil,nil,0,err} }
-	descriptor, err := vpnhub.InspectLink(resolved)
-	if err != nil { return "", nil, nil, 0, err }
-	lines := []string{resolved}
- skippedFormat := 0
-	if descriptor.Kind == "subscription" {
-		if deviceID {
-			ctx, err = vpnhub.WithDeviceRegistration(ctx, root, resolved)
-			if err != nil { return "", nil, nil, 0, err }
-		}
-		lines, skippedFormat, err = vpnhub.CatalogSubscriptionNodes(ctx, resolved)
-		if err != nil { return "", nil, nil, 0, err }
-	}
-	nodes, choices, skipped := catalogNodes(lines)
- skipped += skippedFormat
-	if len(nodes) == 0 { return "", nil, nil, skipped, errNoCatalogNodes }
-	return normalized, nodes, choices, skipped, nil
+ candidates, err := subscriptionCandidates(ctx, root, resolved, deviceID)
+ if err != nil && candidates.Reason == "" { return "", nil, nil, 0, err }
+ nodes, choices, diagnostic := evaluateCatalog(candidates)
+ if diagnostic.Reason != "" {
+  return "", nil, nil, diagnostic.Skipped, &catalogContentError{diagnostic}
+ }
+ return normalized, nodes, choices, diagnostic.Skipped, nil
 }
 
-func catalogNodes(lines []string) (map[string]map[string]any, []map[string]string, int) {
+func catalogNodes(lines []string) (map[string]map[string]any, []map[string]string, int, int) {
 	nodes := make(map[string]map[string]any)
 	choices := []map[string]string{}
-	skipped := 0
+	skipped, unsupportedTransport := 0, 0
 	for _, line := range lines {
 		n, err := desktopNode(line)
-		if err != nil { skipped++; continue }
+		if err != nil {
+   skipped++
+   if errors.Is(err, errUnsupportedCatalogTransport) { unsupportedTransport++ }
+   continue
+  }
 		raw, err := json.Marshal(n)
 		if err != nil { skipped++; continue }
 		id := fmt.Sprintf("%x", sha256.Sum256(raw))
@@ -69,7 +62,7 @@ func catalogNodes(lines []string) (map[string]map[string]any, []map[string]strin
 		}
 		choices = append(choices, map[string]string{"id":id, "label":label, "protocol":fmt.Sprint(n["type"]),"engine":selectTunEngine(n)})
 	}
-	return nodes, choices, skipped
+	return nodes, choices, skipped, unsupportedTransport
 }
 
 // Persistent catalog actions are scoped to the authenticated Windows broker account.
@@ -121,12 +114,15 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
 
 // Keep the VPN Hub diagnostic vocabulary independent of provider messages.
 func catalogImportError(w http.ResponseWriter, err error) {
- var subscription *vpnhub.CatalogSubscriptionError
+ var fetch *vpnhub.CatalogSubscriptionError
+ var content *catalogContentError
  switch {
- case errors.As(err, &subscription) && subscription.Phase == "fetch":
+ case errors.As(err, &content):
+  writeCatalogDiagnostic(w, content.diagnostic)
+ case errors.Is(err, vpnhub.ErrCatalogBodyLimit):
+  writeCatalogDiagnostic(w, catalogDiagnostic{Format: "unknown", Reason: "body-limit"})
+ case errors.As(err, &fetch):
   writeCatalogError(w,400, "catalog-fetch", "Не удалось получить подписку. Проверьте её доступность и срок действия")
- case errors.Is(err, errNoCatalogNodes) || subscription != nil:
-  writeCatalogError(w,400, "catalog-content", "Подписка пуста или не содержит поддерживаемых серверов")
  case errors.Is(err, vpnhub.ErrEncryptedHapp):
   writeCatalogError(w,400, "catalog-format", "Запросите у провайдера совместимую ссылку подписки")
  default:

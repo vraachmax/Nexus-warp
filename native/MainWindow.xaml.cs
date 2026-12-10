@@ -232,14 +232,16 @@ public partial class MainWindow : Window
     }
     private async void SpaceNavClick(object sender, RoutedEventArgs e) { ShowPage("space"); if (controller.IsAuthorized) await Run(Refresh); }
     private async void SettingsNavClick(object sender, RoutedEventArgs e) { ShowPage("settings"); if (controller.IsAuthorized) await Run(Refresh); }
-    private async void PreviewClick(object sender, RoutedEventArgs e) => await Run(async () =>
+    private async void PreviewClick(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrWhiteSpace(Link.Password)) { Notice.Text = "Введите ссылку для проверки формата."; return; }
-        var result = await Request("api/subscription-preview", HttpMethod.Post, new { link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
-        var protocols = new System.Collections.Generic.List<string>();
-        foreach (var item in result.GetProperty("protocols").EnumerateObject()) protocols.Add(item.Name + ": " + item.Value);
-        Notice.Text = "Формат: " + Str(result, "format") + " • " + string.Join(", ", protocols) + ". Это проверка импорта, не подключения.";
-    });
+        await RunSubscriptionPreview(async () =>
+        {
+            if (!controller.IsAuthorized) await EnsureAuthorized();
+            return await Request("api/subscription-preview", HttpMethod.Post,
+                new { link = Link.Password.Trim(), deviceID = DeviceRegistration.IsChecked == true, consent = true });
+        });
+    }
     private Task<JsonElement> ReadTunState() => controller.Request("api/vpn-tun", HttpMethod.Post,
         new { action = "state" }, TimeSpan.FromSeconds(10));
 

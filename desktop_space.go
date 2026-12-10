@@ -40,6 +40,10 @@ var gatewayDone chan struct{}
 var gatewayNotice string
 
 // Parse only transports we implement. Unsupported nodes never become direct routes.
+const desktopNodeUnavailable = "В подписке требуется VLESS или Trojan с TLS/Reality, TCP или WebSocket"
+
+var errUnsupportedCatalogTransport = errors.New(desktopNodeUnavailable)
+
 func desktopNode(line string) (map[string]any, error) {
 	if strings.HasPrefix(line, "socks://") || strings.HasPrefix(line, "socks5://") {
 		return socksNode(line)
@@ -53,7 +57,7 @@ func desktopNode(line string) (map[string]any, error) {
 	if strings.HasPrefix(line, "ss://") {
 		return shadowsocksNode(line)
 	}
-	unavailable := errors.New("В подписке требуется VLESS или Trojan с TLS/Reality, TCP или WebSocket")
+	unavailable := errors.New(desktopNodeUnavailable)
 	u, e := url.Parse(line)
 	if e != nil || u.User == nil || u.User.Username() == "" || u.Hostname() == "" || (u.Scheme != "vless" && u.Scheme != "trojan") {
 		return nil, unavailable
@@ -71,7 +75,7 @@ func desktopNode(line string) (map[string]any, error) {
 	if transport == "raw" { transport = "tcp" }
 	if transport == "splithttp" { transport = "xhttp" }
 	if transport != "tcp" && transport != "ws" && transport != "grpc" && transport != "xhttp" && transport != "httpupgrade" {
-		return nil, unavailable
+		return nil, errUnsupportedCatalogTransport
 	}
 	// Do not silently ignore options that affect the new transport's semantics.
 	if transport == "xhttp" || transport == "httpupgrade" {

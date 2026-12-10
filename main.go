@@ -333,19 +333,43 @@ func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, errors.New("подтвердите запрос к провайдеру подписки"))
 		return
 	}
-	ctx := r.Context()
-	if body.DeviceID {
-		normalized, err := vpnhub.NormalizeImport(body.Link)
-		if err != nil { fail(w, 400, err); return }
-		if strings.HasPrefix(normalized, "https://") {
-			ctx, err = vpnhub.WithDeviceRegistration(ctx, a.service.Root, normalized)
-			if err != nil { fail(w, 400, err); return }
-		}
-	}
-	preview, err := vpnhub.FetchDetails(ctx, body.Link)
+	normalized, err := vpnhub.NormalizeImport(body.Link)
 	if err != nil {
-		fail(w, 400, err)
+		catalogImportError(w, err)
 		return
 	}
-	send(w, 200, map[string]any{"protocols": preview.Protocols, "format": preview.Format, "skipped": preview.Skipped, "userinfo": preview.UserInfo, "updateInterval": preview.UpdateInterval, "connected": false})
+	if vpnhub.IsHappEncrypted(normalized) {
+		catalogImportError(w, vpnhub.ErrEncryptedHapp)
+		return
+	}
+	ctx := r.Context()
+	if body.DeviceID && strings.HasPrefix(normalized, "https://") {
+		if a.service == nil {
+			writeCatalogError(w, 400, "catalog-input", "Проверьте параметры импорта")
+			return
+		}
+		ctx, err = vpnhub.WithDeviceRegistration(ctx, a.service.Root, normalized)
+		if err != nil {
+			catalogImportError(w, err)
+			return
+		}
+	}
+	candidates, err := subscriptionCandidates(ctx, "", normalized, false)
+	if err != nil && candidates.Reason == "" {
+		catalogImportError(w, err)
+		return
+	}
+	_, rows, diagnostic := evaluateCatalog(candidates)
+	if diagnostic.Reason != "" {
+		writeCatalogDiagnostic(w, diagnostic)
+		return
+	}
+	protocols := make(map[string]int)
+	for _, row := range rows {
+		protocols[row["protocol"]]++
+	}
+	send(w, 200, map[string]any{
+		"protocols": protocols, "format": diagnostic.Format, "skipped": diagnostic.Skipped,
+		"diagnostic": diagnostic, "connected": false,
+	})
 }

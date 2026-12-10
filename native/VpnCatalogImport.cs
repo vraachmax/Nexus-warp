@@ -28,7 +28,8 @@ public partial class MainWindow
             SetSubscriptionStatus(ex.Code switch
             {
                 "catalog-fetch" => "Не удалось получить подписку. Проверьте её доступность и срок действия у провайдера.",
-                "catalog-content" => "В подписке нет поддерживаемых серверов. Проверьте формат у провайдера.",
+                "catalog-content" => FormatSubscriptionDiagnostic(ex.Diagnostic) ??
+                    "В подписке нет поддерживаемых серверов. Проверьте формат у провайдера.",
                 "catalog-format" => "Запросите у провайдера совместимую ссылку подписки.",
                 "catalog-input" => "Проверьте ссылку и параметры импорта.",
                 "catalog-limit" => "Не удалось обновить каталог. Проверьте лимиты числа подписок и серверов.",
@@ -46,6 +47,79 @@ public partial class MainWindow
         if (import) SubscriptionEntryPanel.Visibility = Visibility.Collapsed;
         Notice.Text = import ? "Подписка сохранена. Подключение ещё не проверено." : "Каталог восстановлен.";
     }, () => SetSubscriptionStatus(CatalogControllerFailure), keepCatalogInteractive: true);
+
+    private Task RunSubscriptionPreview(Func<Task<JsonElement>> request) => Run(async () =>
+    {
+        string message;
+        try
+        {
+            var result = await request();
+            message = result.ValueKind == JsonValueKind.Object && result.TryGetProperty("diagnostic", out var diagnostic)
+                ? FormatSubscriptionDiagnostic(diagnostic) ?? CatalogReplyFailure : CatalogReplyFailure;
+        }
+        catch (ControllerRequestException ex)
+        {
+            message = ex.Code switch
+            {
+                "catalog-content" => FormatSubscriptionDiagnostic(ex.Diagnostic) ?? CatalogReplyFailure,
+                "catalog-fetch" => "Не удалось получить ответ подписки.",
+                "catalog-format" => "Запросите у провайдера совместимую ссылку подписки.",
+                "catalog-input" => "Проверьте ссылку и параметры проверки формата.",
+                _ => CatalogControllerFailure
+            };
+        }
+        ShowSubscriptionPreview(message);
+    }, () => ShowSubscriptionPreview(CatalogControllerFailure), keepCatalogInteractive: currentPage == "vpn");
+
+    private void ShowSubscriptionPreview(string message)
+    {
+        if (currentPage == "vpn")
+        {
+            SubscriptionEntryPanel.Visibility = Visibility.Visible;
+            SetSubscriptionStatus(message);
+        }
+        else Notice.Text = message;
+    }
+
+    private static string? FormatSubscriptionDiagnostic(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Object) return null;
+        static int Count(JsonElement value, string key, int maximum) =>
+            value.TryGetProperty(key, out var count) && count.ValueKind == JsonValueKind.Number &&
+            count.TryGetInt32(out int n) && n >= 0 && n <= maximum ? n : -1;
+        string? format = Str(value, "format") switch
+        {
+            "unknown" => null,
+            "html" => "HTML",
+            "share-links" => "список ссылок",
+            "structured-json" => "JSON",
+            "clash-yaml" => "Clash/Mihomo",
+            _ => ""
+        };
+        int importable = Count(value, "importable", 1000);
+        int skipped = Count(value, "skipped", 2000);
+        int transport = Count(value, "unsupportedTransport", 1000);
+        if (format == "" || importable < 0 || skipped < 0 || transport < 0 || transport > skipped) return null;
+
+        string? reason = Str(value, "reason") switch
+        {
+            "" when importable > 0 => "Формат проверен. Подключение не проверялось.",
+            "empty" => "Получен пустой ответ.",
+            "html" => "Получена HTML-страница вместо подписки.",
+            "unrecognized-encoding" => "Не удалось распознать кодировку ответа.",
+            "unrecognized-content" => "Не удалось распознать формат ответа.",
+            "malformed-json" => "Получен некорректный JSON.",
+            "invalid-clash" => "Не удалось разобрать структуру Clash/Mihomo.",
+            "no-valid-servers" => "В ответе нет пригодных для импорта серверов.",
+            "body-limit" => "Ответ превышает допустимый размер.",
+            "row-limit" => "В ответе больше 1000 записей.",
+            _ => null
+        };
+        if (reason is null) return null;
+        string prefix = format is null ? reason : $"{reason} Формат: {format}.";
+        return $"{prefix} Пригодны: {importable}. Пропущено: {skipped}." +
+            (transport > 0 ? $" Неподдерживаемый транспорт: {transport}." : "");
+    }
 
     private const string CatalogControllerFailure =
         "Не удалось завершить запрос к службе NEXUS. Проверьте службу и загрузите сохранённый каталог без ссылки.";

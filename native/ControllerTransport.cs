@@ -199,7 +199,8 @@ internal sealed class ControllerTransport : IDisposable
             if (doc.RootElement.GetProperty("status").GetInt32() >= 400)
                 throw new ControllerRequestException(
                     result.TryGetProperty("error", out var msg) ? msg.GetString() : "Ошибка контроллера.",
-                    result.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String ? code.GetString() : null);
+                    result.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String ? code.GetString() : null,
+                    result.TryGetProperty("diagnostic", out var diagnostic) ? diagnostic.Clone() : default);
             return result.Clone();
         }
         finally { serial.Release(); }

@@ -2,9 +2,10 @@ using System.Text.Json;
 
 namespace Nexus.Desktop;
 
-internal sealed class ControllerRequestException(string? message, string? code) : InvalidOperationException(message)
+internal sealed class ControllerRequestException(string? message, string? code, JsonElement diagnostic = default) : InvalidOperationException(message)
 {
     internal string? Code { get; } = code;
+    internal JsonElement Diagnostic { get; } = diagnostic;
 }
 
 internal sealed record LocalProfileImportResult(string? ImportedName, string Message);

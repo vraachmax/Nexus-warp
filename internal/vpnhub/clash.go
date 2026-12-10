@@ -120,7 +120,8 @@ func ClashLinks(body string)([]string,int,error){
  top:=root.Content[0]
  var entries *yaml.Node
  for i:=0;i<len(top.Content);i+=2{if top.Content[i].Value=="proxies"{entries=top.Content[i+1]}}
- if entries==nil||entries.Kind!=yaml.SequenceNode||len(entries.Content)>1000{return nil,0,ErrClashUnsupported}
+ if entries==nil||entries.Kind!=yaml.SequenceNode{return nil,0,ErrClashUnsupported}
+ if len(entries.Content)>1000{return nil,0,ErrCatalogRowLimit}
  links:=[]string{};skipped:=0
  for _,entry:=range entries.Content{
   link,ok:=clashLink(clashObject(entry));if !ok{skipped++;continue}

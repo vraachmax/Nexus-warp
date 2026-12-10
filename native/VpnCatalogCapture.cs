@@ -101,6 +101,37 @@ public partial class MainWindow
                 ReferenceEquals(Nodes.SelectedItem, selected) && Nodes.Items.Count == 2, code);
         }
 
+        var redacted = JsonSerializer.SerializeToElement(new
+        {
+            format = "share-links", reason = "no-valid-servers", importable = 0, skipped = 1,
+            unsupportedTransport = 1, raw = "RAW_PRIVATE_PAYLOAD"
+        });
+        Task<JsonElement> ContentFailure() => Task.FromException<JsonElement>(
+            new ControllerRequestException("RAW_PRIVATE_PAYLOAD", "catalog-content", redacted));
+        await RunVpnCatalogLoad(true, ContentFailure);
+        string importDiagnostic = subscriptionStatus.Text;
+        await RunSubscriptionPreview(ContentFailure);
+        Assert(subscriptionStatus.IsVisible && subscriptionStatus.Text == importDiagnostic &&
+            importDiagnostic.Contains("Неподдерживаемый транспорт: 1.", StringComparison.Ordinal) &&
+            !importDiagnostic.Contains("RAW_PRIVATE_PAYLOAD", StringComparison.Ordinal) &&
+            ReferenceEquals(Nodes.SelectedItem, selected), "shared redacted preview and import diagnostic");
+        Capture("vpn-subscription-diagnostic");
+
+        await RunSubscriptionPreview(() => Task.FromResult(JsonSerializer.SerializeToElement(new
+        {
+            diagnostic = new { format = "structured-json", importable = 1, skipped = 2, unsupportedTransport = 0 },
+            raw = "RAW_PRIVATE_PAYLOAD"
+        })));
+        Assert(subscriptionStatus.Text.Contains("Пригодны: 1. Пропущено: 2.", StringComparison.Ordinal) &&
+            !subscriptionStatus.Text.Contains("RAW_PRIVATE_PAYLOAD", StringComparison.Ordinal), "preview success counts");
+
+        await RunSubscriptionPreview(() => Task.FromResult(JsonSerializer.SerializeToElement(new
+        {
+            diagnostic = new { format = "RAW_PRIVATE_PAYLOAD", importable = 1001, skipped = 0, unsupportedTransport = 0 }
+        })));
+        Assert(subscriptionStatus.Text == CatalogReplyFailure && ReferenceEquals(Nodes.SelectedItem, selected),
+            "unknown fields and out-of-bounds counts are not rendered");
+
         await RunVpnCatalogLoad(true, () => Task.FromResult(Reply(2000)));
         DesignSurface.UpdateLayout();
         Assert(NodeCount.Text == "2000" && Nodes.Items.Count == 2000 &&
