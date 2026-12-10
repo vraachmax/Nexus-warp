@@ -1,0 +1,58 @@
+name: Publish verified NEXUS VLESS preview
+on:
+  push:
+    branches: [release/vless-preview-e4893c5]
+    paths: [.github/workflows/publish-vless-preview-e4893c5.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-vless-preview-e4893c5
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'vraachmax/Nexus-warp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: vraachmax/Nexus-warp
+    steps:
+      - name: Verify the tested artifact and publish it as a prerelease
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=native-preview-e4893c57f570
+          sha=e4893c57f5702fd006b86ec43698a9237ea2b7ea
+          run=48531072179
+          id=16398972176
+          asset=NEXUS-Native-Setup-x64.exe
+          manifest=NEXUS-Native-Windows-x64.sha256
+          package=NEXUS-Native-Windows-x64.zip
+          artifact_digest=580fffd4da4fd99d2f14246d1526c22dd5de66eca4b4f85180e474ce1313991e
+          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/$id" | jq -e --argjson run "$run" --arg digest "sha256:$artifact_digest" '.workflow_run.id == $run and .name == "NEXUS-Native-Windows-x64-preview" and .expired == false and .digest == $digest' >/dev/null
+          dir="$(mktemp -d)"
+          gh api "repos/$GH_REPO/actions/artifacts/$id/zip" >"$dir/artifact.zip"
+          printf '%s  %s\n' "$artifact_digest" "$dir/artifact.zip" | sha256sum --check
+          for name in "$asset" "$manifest" "$package"; do
+            unzip -p "$dir/artifact.zip" "$name" >"$dir/$name"
+            test -s "$dir/$name"
+          done
+          (cd "$dir" && tr -d '\r' <"$manifest" | sha256sum --strict --check)
+          test "$(head -c 2 "$dir/$asset")" = MZ
+          if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo 'Refusing to overwrite an existing release or tag' >&2
+            exit 1
+          fi
+          gh release create "$tag" --target "$sha" --draft --prerelease --latest=false --title 'NEXUS Native • исправление импорта VLESS (e4893c5)' --notes 'Тестовая сборка для Windows x64, без цифровой подписи. Исправлен импорт VLESS gRPC multi. Проверка формата и импорт показывают обезличенные причины отказа. Установленный клиент импортировал тестовый профиль, а Xray принял конфигурацию без запуска туннеля. Работа реальной подписки и передача трафика не проверялись.' "$dir/$asset" "$dir/$manifest" "$dir/$package"
+          release_id="$(gh release view "$tag" --json databaseId --jq '.databaseId')"
+          gh api "repos/$GH_REPO/releases/$release_id" | jq -e --arg sha "$sha" --arg tag "$tag" '.draft and .prerelease and .tag_name == $tag and .target_commitish == $sha and (.assets | length) == 3' >/dev/null
+          for name in "$asset" "$manifest" "$package"; do
+            digest="$(sha256sum "$dir/$name" | cut -d ' ' -f1)"
+            size="$(stat -c %s "$dir/$name")"
+            gh api "repos/$GH_REPO/releases/$release_id" | jq -e --arg name "$name" --arg digest "sha256:$digest" --argjson size "$size" '.assets | any(.name == $name and .digest == $digest and .size == $size and .state == "uploaded")' >/dev/null
+          done
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
+          gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e '.draft == false and .prerelease == true and (.assets | length) == 3' >/dev/null
