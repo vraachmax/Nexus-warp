@@ -159,6 +159,13 @@ if ($PSCmdlet.ParameterSetName -eq "Upgrade") {
                 throw 'Uninstall modified the retained encrypted catalog'
             }
             Write-Host 'PASS: uninstall removed NEXUS service, registration, shortcut and owned files; unrelated file and encrypted catalog retained'
+            # The assertion above proves uninstall preserved our marker. Remove only
+            # that test-owned file so the next wizard scenario has a clean path.
+            Remove-Item -LiteralPath $sentinel
+            if (@(Get-ChildItem -LiteralPath $installDir -Force).Count -ne 0) {
+                throw 'Expected only the installer lifecycle fixture file'
+            }
+            Remove-Item -LiteralPath $installDir
         }
     }
     return
