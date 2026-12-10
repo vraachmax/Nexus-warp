@@ -15,6 +15,12 @@ if ($Verify) {
     $fixture = Join-Path $env:RUNNER_TEMP 'workspace-apps-fixture.exe'
     & $dotnet exec $compiler /noconfig /nostdlib+ /nologo /codepage:65001 /target:exe /main:Nexus.GuestApps.AppsFixture "/out:$fixture" $references $sources (Join-Path $PSScriptRoot 'tests\guest-apps-fixture.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Guest App Manager fixture compile failed' }
-    & $fixture (Join-Path $root 'guest-apps-fixture.png')
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'Executable integration fixture requires a disposable GitHub-hosted CI runner'
+    }
+    $localPackage = Join-Path $env:RUNNER_TEMP 'nexus-guest-apps-local-package.exe'
+    & $dotnet exec $compiler /noconfig /nostdlib+ /nologo /target:exe /platform:x64 "/win32manifest:$(Join-Path $root 'native\app.manifest')" "/out:$localPackage" $references (Join-Path $PSScriptRoot 'tests\guest-apps-local-package.cs')
+    if ($LASTEXITCODE -ne 0) { throw 'Local package fixture compile failed' }
+    & $fixture (Join-Path $root 'guest-apps-fixture.png') $localPackage
     if ($LASTEXITCODE -ne 0) { throw 'Guest App Manager fixture failed' }
 }
