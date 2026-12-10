@@ -297,6 +297,17 @@ function Assert-Selection([string]$ExpectedLabel) {
     }
 }
 
+function Open-InstalledHub {
+    $script:gui = Start-Process -FilePath $DesktopExe -PassThru
+    $script:window = Wait-Ui 'fresh installed NEXUS window' {
+        $gui.Refresh()
+        if ($gui.MainWindowHandle -ne [IntPtr]::Zero) {
+            [System.Windows.Automation.AutomationElement]::FromHandle($gui.MainWindowHandle)
+        }
+    }
+    $script:mainHandle = $gui.MainWindowHandle
+}
+
 function Open-SubscriptionInput([string]$SyntheticLink) {
     $add = Wait-Ui 'VPN Hub add subscription' {
         $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) '+  Добавить ссылку'
@@ -414,16 +425,12 @@ Endpoint = 192.0.2.1:51820
 AllowedIPs = 192.0.2.0/24
 "@ | Set-Content -LiteralPath $valid -Encoding ascii
     Set-Content -LiteralPath $invalid -Encoding ascii -Value 'https://synthetic.invalid/private'
-    $gui = Start-Process -FilePath $DesktopExe -PassThru
-    $window = Wait-Ui 'fresh installed NEXUS window' {
-        $gui.Refresh()
-        if ($gui.MainWindowHandle -ne [IntPtr]::Zero) {
-            [System.Windows.Automation.AutomationElement]::FromHandle($gui.MainWindowHandle)
-        }
-    }
-
-    $mainHandle = $gui.MainWindowHandle
+    Open-InstalledHub
     Test-InstalledVlessImport
+    # Keep the existing WireGuard scenario independent of the VLESS selection.
+    # The service and persisted catalogue survive this normal window restart.
+    if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(10000)) { throw 'VLESS fixture window did not close normally' }
+    Open-InstalledHub
     Import-ThroughDialog $valid
     Assert-Feedback 'Профиль импортирован и выбран. Подключение можно запустить вручную.'
     Assert-Selection 'статус не проверен'
