@@ -62,6 +62,13 @@ if ($VerifyVpnHub) {
         Write-Host "PASS: installed controller reports guest App Manager unavailable ($($guest.body.guest))"
         Write-Host 'PASS: fresh installed Windows controller with no profiles'
         & (Join-Path $PSScriptRoot 'installed-vpn-hub.ps1') (Join-Path $installDir 'native\NEXUS-Desktop.exe')
+        $afterDecline = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
+        if ($afterDecline.status -ne 200 -or $afterDecline.body.active -ne $false -or
+            $afterDecline.body.adapter -ne $false -or $afterDecline.body.recoveryPending -ne $false -or
+            (Get-Process -Name 'xray' -ErrorAction SilentlyContinue)) {
+            throw 'The installed controller was not idle after declining the public probe'
+        }
+        Write-Host 'PASS: real Named Pipe reports idle after declining, with no Xray process or TUN'
         $savedVpc = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
         if ($savedVpc.status -ne 200 -or @($savedVpc.body.nodes).Count -ne 2 -or
             @($savedVpc.body.sources).Count -ne 2) { throw 'Expected both accepted secure VLESS nodes in DPAPI' }
@@ -130,6 +137,11 @@ if ($VerifyVpnHub) {
             importable=2; engine='xray'; validatedSecureModes=@('tls','reality'); offlineConfigValid=$true
             mihomoFallbackRejected=$true; active=$false; previousCatalogPreserved=$true
             rejection=$redacted.body.diagnostic; securityRejections=$securityEvidence
+            ordinaryConnect=@{
+                manualSelectionAndConsentVerified=$true; consentDeclined=$true; controllerIdleVerified=$true
+                blocker='mandatory-public-https-readiness'; tunnelTrafficVerified=$false
+                connectedDisconnectCleanupVerified=$false
+            }
         } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath 'vless-import-evidence.json' -Encoding UTF8
     } finally {
         if (Test-Path -LiteralPath $uninstaller) {

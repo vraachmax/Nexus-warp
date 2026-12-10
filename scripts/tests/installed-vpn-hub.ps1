@@ -66,6 +66,22 @@ public static class VpnHubDialogs {
         return true;
     }
 
+    public static bool DeclineVpnConsent(IntPtr main, IntPtr dialog, uint pid) {
+        foreach (var window in Inspect(main, pid)) {
+            if (window.Handle != dialog || !window.Visible || !window.Dialog ||
+                (!window.Owned && !window.OnAppThread)) continue;
+            // System message-box IDs: require both buttons, invoke only IDNO.
+            IntPtr yes = GetDlgItem(dialog, 6);
+            IntPtr no = GetDlgItem(dialog, 7);
+            if (!IsControl(yes, pid, "Button") || !IsControl(no, pid, "Button")) return false;
+            UIntPtr result;
+            if (ClickButton(no, 0x00F5, IntPtr.Zero, IntPtr.Zero, 0x0002, 3000, out result) == IntPtr.Zero)
+                throw new InvalidOperationException("Native No control did not respond");
+            return true;
+        }
+        throw new InvalidOperationException("VPN consent dialog association changed");
+    }
+
     public sealed class WindowInfo {
         public IntPtr Handle;
         public bool Owned;
@@ -336,6 +352,38 @@ function Read-SubscriptionStatus([string]$Contains) {
     }
 }
 
+function Test-VlessConsentBoundary {
+    $power = Wait-Ui 'enabled power control for manually selected VLESS' {
+        $item = Find-Id $window 'VpnPower'
+        if ($item -and $item.Current.IsEnabled) { $item }
+    }
+    # The real click first reconciles state via the installed controller.
+    # Approval is deliberately outside this fixture: the product would probe
+    # a public HTTPS origin before it reports a connected state.
+    Invoke-Button $power
+    $dialog = Wait-Ui 'owned confirmation for ordinary VLESS connect' {
+        $candidates = @([VpnHubDialogs]::Inspect($mainHandle, $gui.Id) |
+            Where-Object { ($_.Owned -or $_.OnAppThread) -and $_.Visible -and $_.Dialog })
+        if ($candidates.Count -gt 1) { throw 'Multiple possible VPN consent dialogs' }
+        if ($candidates.Count -eq 1) {
+            $candidate = [System.Windows.Automation.AutomationElement]::FromHandle($candidates[0].Handle)
+            $prompt = 'Запустить экспериментальный системный VPN через выбранный сервер? Закройте другие VPN и AI Space. При сбое возможен возврат обычной сети: Kill Switch ещё не подтверждён. Проверка узла отправит HTTPS-запрос к gstatic.com.'
+            $label = Find-Ui $candidate ([System.Windows.Automation.AutomationElement]::NameProperty) $prompt
+            if ($label) { $candidate }
+        }
+    }
+    $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
+    $null = Wait-Ui 'decline the public-probe confirmation' {
+        [VpnHubDialogs]::DeclineVpnConsent($mainHandle, $dialogHandle, $gui.Id)
+    }
+    $null = Wait-Ui 'ordinary VLESS stays disconnected after declining' {
+        $headline = Find-Id $window 'VpnHeadline'
+        $power = Find-Id $window 'VpnPower'
+        if ($headline -and $headline.Current.Name -eq 'Отключено' -and $power -and $power.Current.IsEnabled) { $headline }
+    }
+    Write-Host 'PASS: selected installed VLESS row reached real connect consent; declined because normal readiness requires public HTTPS'
+}
+
 function Test-InstalledVlessImport {
     $base = 'vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tls&type=grpc&mode=multi'
     Open-SubscriptionInput ($base + '&serviceName=fixture-grpc&pcs=#VLESS-local-fixture')
@@ -353,6 +401,11 @@ function Test-InstalledVlessImport {
             [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
     if (!$row) { throw 'Imported server row did not render' }
     $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Test-VlessConsentBoundary
+    $pickedAfterDecline = @($selectionPattern.Current.GetSelection())
+    if ($pickedAfterDecline.Count -ne 1 -or !$pickedAfterDecline[0].Equals($row)) {
+        throw 'Declining ordinary connect changed the selected VLESS row'
+    }
 
     Open-SubscriptionInput ($base + '#REDACTION_SENTINEL')
     $settings = Wait-Ui 'subscription import options' {
