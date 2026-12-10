@@ -1,0 +1,44 @@
+name: Attach verified NEXUS preview installer
+on:
+  push:
+    branches: [release/attach-native-preview-2ac5fb1]
+    paths: [.github/workflows/attach-native-preview-2ac5fb1.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: attach-native-preview-2ac5fb184f5c
+  cancel-in-progress: false
+jobs:
+  attach:
+    if: github.repository == 'vraachmax/Nexus-warp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: vraachmax/Nexus-warp
+    steps:
+      - name: Verify the original build and attach only its installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=native-preview-2ac5fb184f5c
+          sha=2ac5fb184f5c714af4d6254bc26702d8f9af47ca
+          run=48495970335
+          asset=NEXUS-Native-Setup-x64.exe
+          digest=35aec7fdbc083ddc7b02172ae553a5629b2f565d35488692a2976c8f86016130
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object.sha)" = "$sha"
+          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" '.head_sha == $sha and .conclusion == "success"' >/dev/null
+          gh api "repos/$GH_REPO/actions/artifacts/16376991784" | jq -e --argjson run "$run" '.workflow_run.id == $run and .name == "NEXUS-Native-Windows-x64-preview" and .expired == false' >/dev/null
+          release="$(gh api "repos/$GH_REPO/releases/tags/$tag")"
+          jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == true' <<<"$release" >/dev/null
+          if jq -e --arg asset "$asset" '.assets | any(.name == $asset)' <<<"$release" >/dev/null; then
+            jq -e --arg asset "$asset" --arg digest "sha256:$digest" '.assets | any(.name == $asset and .digest == $digest and .size == 111206541 and .state == "uploaded")' <<<"$release" >/dev/null
+            exit 0
+          fi
+          dir="$(mktemp -d)"
+          gh run download "$run" --name NEXUS-Native-Windows-x64-preview --dir "$dir"
+          test "$(stat -c %s "$dir/$asset")" = 111206541
+          printf '%s  %s\n' "$digest" "$dir/$asset" | sha256sum --check
+          gh release upload "$tag" "$dir/$asset"
+          gh api "repos/$GH_REPO/releases/tags/$tag" | jq -e --arg asset "$asset" --arg digest "sha256:$digest" '.assets | any(.name == $asset and .digest == $digest and .size == 111206541 and .state == "uploaded")' >/dev/null
