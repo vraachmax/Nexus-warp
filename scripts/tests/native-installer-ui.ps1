@@ -225,7 +225,7 @@ function Remove-InstalledNexus {
     Assert-NoDesktop 'uninstall'
 }
 function Show-Finish($Setup,[string]$Mode) {
-    Click-Control $Setup 'Далее*'
+    Click-Control $Setup 'Установить'
     if ($Mode -eq 'checked') {
         $progress = Wait-Ui { Get-Control $Setup.Window $Setup.Id 'Копирование файлов и настройка службы Windows.' 'Static' } 'install progress'
         if (![NexusSetupUi]::Within($Setup.Window,$progress)) { throw 'Progress heading clipped' }
@@ -345,7 +345,7 @@ try {
     [IO.File]::WriteAllText($installRoot,'NEXUS installer test fixture')
     $occupiedPath = $true
     $setup = Start-Setup
-    Click-Control $setup 'Далее*'
+    Click-Control $setup 'Установить'
     $failed = Wait-Ui { Get-Control $setup.Window $setup.Id 'Установка прервана' 'Static' } 'installation failure'
     if (Get-Control $setup.Window $setup.Id 'Запустить NEXUS' 'Button') { throw 'Failed install offered desktop launch' }
     Save-Wizard $setup.Window 'failed'
@@ -362,6 +362,17 @@ try {
     Assert-NoDesktop 'silent installation'
     Remove-InstalledNexus
     Write-Host 'PASS: silent install and uninstall did not launch NEXUS'
+} catch {
+    if ($setup -and !$setup.Process.HasExited) {
+        try {
+            Save-Wizard $setup.Window 'interrupted'
+            $buttons = foreach ($control in [NexusSetupUi]::Visible($setup.Id,$setup.Window)) {
+                if ([NexusSetupUi]::Kind($control) -eq 'Button') { [NexusSetupUi]::Text($control) }
+            }
+            Write-Host ('Visible wizard buttons: ' + ($buttons -join ' | '))
+        } catch { Write-Host 'Interrupted window capture unavailable' }
+    }
+    throw
 } finally {
     if ($setup -and !$setup.Process.HasExited) { $setup.Process.Kill() }
     foreach ($gui in @(Get-Process NEXUS-Desktop -ErrorAction SilentlyContinue)) {
