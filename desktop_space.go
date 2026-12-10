@@ -69,6 +69,13 @@ func desktopNode(line string) (map[string]any, error) {
 	if e != nil || port < 1 || port > 65535 {
 		return nil, errMalformedCatalogParameters
 	}
+	security, pin := q.Get("security"), ""
+	if u.Scheme == "vless" {
+		security, pin, e = vlessShareSecurity(q)
+		if e != nil { return nil, e }
+	} else if security != "tls" && security != "" {
+		return nil, errUnsupportedCatalogSecurity
+	}
 	transport := q.Get("type")
 	grpcOption := q.Has("serviceName") || q.Has("authority") ||
 		q.Get("mode") == grpcMultiMode || q.Get("mode") == "gun" || q.Get("mode") == "guna"
@@ -97,10 +104,6 @@ func desktopNode(line string) (map[string]any, error) {
 		if transport=="httpupgrade" && q.Get("mode")!="" { return nil, errUnsupportedCatalogTransport }
 	}
 	if transport=="xhttp" && u.Scheme!="vless" { return nil, errUnsupportedCatalogTransport }
-	security := q.Get("security")
-	if security != "tls" && !(u.Scheme == "trojan" && security == "") && !(security == "reality" && u.Scheme == "vless") {
-		return nil, errUnsupportedCatalogSecurity
-	}
 	if u.Scheme == "vless" && q.Has("encryption") && q.Get("encryption") != "none" {
 		if q.Get("encryption") == "" { return nil, errMalformedCatalogParameters }
 		return nil, errUnsupportedCatalogSecurity
@@ -124,13 +127,13 @@ func desktopNode(line string) (map[string]any, error) {
 			n["flow"] = flow
 		}
 	}
-	if pins, present := q["pcs"]; present {
-        if len(pins)!=1 {return nil,errMalformedCatalogParameters}
-        if security=="reality" {return nil,errUnsupportedCatalogSecurity}
-        raw,err:=hex.DecodeString(strings.ReplaceAll(pins[0],":",""))
-        if err!=nil || len(raw)!=sha256.Size {return nil, errMalformedCatalogParameters}
-        n["fingerprint"]=hex.EncodeToString(raw)
-    }
+	if pins, present := q["pcs"]; u.Scheme == "trojan" && present {
+		if len(pins) != 1 { return nil, errMalformedCatalogParameters }
+		var valid bool
+		pin, valid = normalizePeerPin(pins[0])
+		if !valid { return nil, errMalformedCatalogParameters }
+	}
+	if pin != "" { n["fingerprint"] = pin }
     if fp := q.Get("fp"); fp != "" {
 		n["client-fingerprint"] = fp
 	}

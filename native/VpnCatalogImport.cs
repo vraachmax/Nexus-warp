@@ -108,7 +108,9 @@ public partial class MainWindow
         {
             (Count(value, "parseSkipped", 2000), "Отброшено при разборе"),
             (Count(value, "malformedParameters", 1000), "Некорректные или отсутствующие параметры"),
+            (Count(value, "unprotectedSecurity", 1000), "Без защиты TLS или REALITY"),
             (Count(value, "unsupportedSecurity", 1000), "Неподдерживаемый режим безопасности"),
+            (Count(value, "incompatibleCertificateOptions", 1000), "Несовместимые параметры проверки сертификата"),
             (Count(value, "unsupportedTransport", 1000), "Неподдерживаемый транспорт или его параметры"),
             (Count(value, "otherRejected", 1000), "Другие отклонённые записи")
         };

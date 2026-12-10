@@ -103,8 +103,9 @@ public partial class MainWindow
 
         var redacted = JsonSerializer.SerializeToElement(new
         {
-            format = "share-links", reason = "no-valid-servers", importable = 0, skipped = 4,
-            parseSkipped = 1, malformedParameters = 1, unsupportedSecurity = 1,
+            format = "share-links", reason = "no-valid-servers", importable = 0, skipped = 6,
+            parseSkipped = 1, malformedParameters = 1, unprotectedSecurity = 1, unsupportedSecurity = 1,
+            incompatibleCertificateOptions = 1,
             unsupportedTransport = 1, otherRejected = 0, raw = "RAW_PRIVATE_PAYLOAD"
         });
         Task<JsonElement> ContentFailure() => Task.FromException<JsonElement>(
@@ -115,7 +116,9 @@ public partial class MainWindow
         Assert(subscriptionStatus.IsVisible && subscriptionStatus.Text == importDiagnostic &&
             importDiagnostic.Contains("Отброшено при разборе: 1.", StringComparison.Ordinal) &&
             importDiagnostic.Contains("Некорректные или отсутствующие параметры: 1.", StringComparison.Ordinal) &&
+            importDiagnostic.Contains("Без защиты TLS или REALITY: 1.", StringComparison.Ordinal) &&
             importDiagnostic.Contains("Неподдерживаемый режим безопасности: 1.", StringComparison.Ordinal) &&
+            importDiagnostic.Contains("Несовместимые параметры проверки сертификата: 1.", StringComparison.Ordinal) &&
             importDiagnostic.Contains("Неподдерживаемый транспорт или его параметры: 1.", StringComparison.Ordinal) &&
             !importDiagnostic.Contains("RAW_PRIVATE_PAYLOAD", StringComparison.Ordinal) &&
             ReferenceEquals(Nodes.SelectedItem, selected), "shared redacted preview and import diagnostic");
@@ -124,7 +127,8 @@ public partial class MainWindow
         await RunSubscriptionPreview(() => Task.FromResult(JsonSerializer.SerializeToElement(new
         {
             diagnostic = new { format = "structured-json", importable = 1, skipped = 2, parseSkipped = 2,
-                malformedParameters = 0, unsupportedSecurity = 0, unsupportedTransport = 0, otherRejected = 0 },
+                malformedParameters = 0, unprotectedSecurity = 0, unsupportedSecurity = 0,
+                incompatibleCertificateOptions = 0, unsupportedTransport = 0, otherRejected = 0 },
             raw = "RAW_PRIVATE_PAYLOAD"
         })));
         Assert(subscriptionStatus.Text.Contains("Пригодны: 1. Пропущено: 2.", StringComparison.Ordinal) &&

@@ -8,15 +8,18 @@ import (
 )
 
 type catalogRejections struct {
-	ParseSkipped         int `json:"parseSkipped"`
-	MalformedParameters  int `json:"malformedParameters"`
-	UnsupportedSecurity  int `json:"unsupportedSecurity"`
-	UnsupportedTransport int `json:"unsupportedTransport"`
-	OtherRejected        int `json:"otherRejected"`
+	ParseSkipped                   int `json:"parseSkipped"`
+	MalformedParameters            int `json:"malformedParameters"`
+	UnprotectedSecurity            int `json:"unprotectedSecurity"`
+	UnsupportedSecurity            int `json:"unsupportedSecurity"`
+	IncompatibleCertificateOptions int `json:"incompatibleCertificateOptions"`
+	UnsupportedTransport           int `json:"unsupportedTransport"`
+	OtherRejected                  int `json:"otherRejected"`
 }
 
 func (r catalogRejections) total() int {
-	return r.ParseSkipped + r.MalformedParameters + r.UnsupportedSecurity + r.UnsupportedTransport + r.OtherRejected
+	return r.ParseSkipped + r.MalformedParameters + r.UnprotectedSecurity + r.UnsupportedSecurity +
+		r.IncompatibleCertificateOptions + r.UnsupportedTransport + r.OtherRejected
 }
 
 type catalogDiagnostic struct {

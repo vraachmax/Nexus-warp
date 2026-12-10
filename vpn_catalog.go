@@ -42,6 +42,10 @@ func catalogNodes(lines []string, allowGRPCMulti bool) (map[string]map[string]an
 			switch {
 			case errors.Is(err, errMalformedCatalogParameters):
 				rejected.MalformedParameters++
+			case errors.Is(err, errUnprotectedCatalogSecurity):
+				rejected.UnprotectedSecurity++
+			case errors.Is(err, errIncompatibleCertificateOptions):
+				rejected.IncompatibleCertificateOptions++
 			case errors.Is(err, errUnsupportedCatalogSecurity):
 				rejected.UnsupportedSecurity++
 			case errors.Is(err, errUnsupportedCatalogTransport):

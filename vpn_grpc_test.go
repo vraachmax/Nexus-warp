@@ -66,8 +66,8 @@ func TestVLESSGRPCRejectedOptionsRedacted(t *testing.T) {
 		{"malformed identity", strings.Replace(base, "12345678-1234-1234-1234-123456789abc", strings.Repeat("z", 36), 1) + "&serviceName=fixture&mode=multi", errMalformedCatalogParameters},
 		{"blank mode", base + "&serviceName=fixture&mode=", errMalformedCatalogParameters},
 		{"ambiguous mode", base + "&serviceName=fixture&mode=gun&mode=multi", errMalformedCatalogParameters},
-		{"missing security", grpcFixtureBase + "?type=grpc&serviceName=fixture&mode=multi", errUnsupportedCatalogSecurity},
-		{"explicit plaintext", grpcFixtureBase + "?type=grpc&security=none&serviceName=fixture&mode=multi", errUnsupportedCatalogSecurity},
+		{"missing security", grpcFixtureBase + "?type=grpc&serviceName=fixture&mode=multi", errUnprotectedCatalogSecurity},
+		{"explicit plaintext", grpcFixtureBase + "?type=grpc&security=none&serviceName=fixture&mode=multi", errUnprotectedCatalogSecurity},
 		{"unsupported security", grpcFixtureBase + "?type=grpc&security=REDACTION_SENTINEL&serviceName=fixture", errUnsupportedCatalogSecurity},
 		{"missing reality key", grpcFixtureBase + "?type=grpc&security=reality&sni=private-fixture.invalid&serviceName=fixture", errMalformedCatalogParameters},
 		{"unsupported encryption", base + "&serviceName=fixture&mode=multi&encryption=REDACTION_SENTINEL", errUnsupportedCatalogSecurity},
@@ -97,6 +97,10 @@ func TestVLESSGRPCRejectedOptionsRedacted(t *testing.T) {
 				if reply.Diagnostic.MalformedParameters != 1 {
 					t.Fatal("missing malformed category")
 				}
+			case errUnprotectedCatalogSecurity:
+				if reply.Diagnostic.UnprotectedSecurity != 1 {
+					t.Fatal("missing unprotected security category")
+				}
 			case errUnsupportedCatalogSecurity:
 				if reply.Diagnostic.UnsupportedSecurity != 1 {
 					t.Fatal("missing security category")
@@ -116,7 +120,7 @@ func TestVLESSGRPCRejectedOptionsRedacted(t *testing.T) {
 	}
 	_, _, diagnostic := evaluateCatalog(candidates, true)
 	if diagnostic.Importable != 1 || diagnostic.Skipped != len(cases)+1 || diagnostic.ParseSkipped != 1 ||
-		diagnostic.MalformedParameters+diagnostic.UnsupportedSecurity+diagnostic.UnsupportedTransport != len(cases) {
+		diagnostic.MalformedParameters+diagnostic.UnprotectedSecurity+diagnostic.UnsupportedSecurity+diagnostic.UnsupportedTransport != len(cases) {
 		t.Fatal("subscription classified parse-time skips and canonical rejections incorrectly")
 	}
 }
