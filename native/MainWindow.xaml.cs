@@ -61,14 +61,20 @@ public partial class MainWindow : Window
     private bool pollingTun, wireGuardStatusConfirmed;
     private readonly OrdinaryVpnConnection ordinaryVpn = new();
     private readonly System.Windows.Controls.TextBlock spaceAppsStatus;
+    private readonly System.Windows.Controls.Button spaceAddApp;
+    private readonly FrameworkElement spaceAppsHeading;
     private string? vpnConnectionNotice;
     public MainWindow()
     {
         InitializeComponent();
         var apps = (System.Windows.Controls.StackPanel)AppsPanel.Child;
         var title = (System.Windows.Controls.StackPanel)apps.Children[0];
-        var header = new System.Windows.Controls.DockPanel { Margin = title.Margin };
+        // The original 24px header and 14px gap have a combined 38px budget.
+        // Let the larger action use six pixels of the card inset and retain four before the tiles.
+        var header = new System.Windows.Controls.DockPanel { Margin = new Thickness(0, -6, 0, 4) };
         title.Margin = new Thickness(0);
+        title.VerticalAlignment = VerticalAlignment.Center;
+        spaceAppsHeading = title;
         apps.Children.RemoveAt(0);
         var spaceApps = new SpaceAppsEntry();
         System.Windows.Controls.DockPanel.SetDock(spaceApps, System.Windows.Controls.Dock.Right);
@@ -79,7 +85,8 @@ public partial class MainWindow : Window
         spaceAppsStatus.Text = "Мои приложения хранятся в гостевой Windows.";
         System.Windows.Automation.AutomationProperties.SetAutomationId(spaceAppsStatus, "SpaceAppsStatus");
         System.Windows.Automation.AutomationProperties.SetLiveSetting(spaceAppsStatus, System.Windows.Automation.AutomationLiveSetting.Polite);
-        spaceApps.AddApp.Click += AddSpaceAppClick;
+        spaceAddApp = spaceApps.AddApp;
+        spaceAddApp.Click += AddSpaceAppClick;
         ordinaryVpn.Changed += RenderVpnConnection;
         tunTimer.Tick += async (_,_) =>
         {
@@ -593,6 +600,7 @@ public partial class MainWindow : Window
             fitEncoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(fitted));
             using (var file = File.Create(Path.Combine(directory, page + "-fit.png"))) fitEncoder.Save(file);
         }
+        CaptureSpaceAppGeometry(directory);
         // Isolated visual fixture: only invoked by --capture-ui after all genuine
         // empty-state captures; never sends requests or persists any sample nodes.
         ShowPage("vpn");
@@ -635,6 +643,65 @@ public partial class MainWindow : Window
         UpdatePowerAppearance();
         if (!Equals(VpnPower.Tag, "idle")) throw new InvalidOperationException("Empty fixture should not illuminate power");
     }
+    private void CaptureSpaceAppGeometry(string directory)
+    {
+        ShowPage("space");
+        RootLayout.UpdateLayout();
+
+        Rect Bounds(FrameworkElement element, FrameworkElement canvas) =>
+            element.TransformToAncestor(canvas).TransformBounds(new Rect(element.RenderSize));
+
+        var tiles = (FrameworkElement)((System.Windows.Controls.StackPanel)AppsPanel.Child).Children[1];
+        var logical = Bounds(spaceAddApp, DesignSurface);
+        var fit = Bounds(spaceAddApp, RootLayout);
+        var fitViewport = RootLayout.RenderSize;
+        double width = Width, height = Height;
+        try
+        {
+            Width = MinWidth;
+            Height = MinHeight;
+            RootLayout.UpdateLayout();
+            var narrowViewport = RootLayout.RenderSize;
+            var narrow = Bounds(spaceAddApp, RootLayout);
+            double narrowOverflow = PageScroll.ScrollableWidth;
+            var narrowBitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)Math.Ceiling(narrowViewport.Width), (int)Math.Ceiling(narrowViewport.Height),
+                96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            narrowBitmap.Render(RootLayout);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(narrowBitmap));
+            using (var file = File.Create(Path.Combine(directory, "space-narrow.png"))) encoder.Save(file);
+
+            static object Report(Rect bounds, Size viewport) => new
+            {
+                x = bounds.X, y = bounds.Y, width = bounds.Width, height = bounds.Height,
+                viewportWidth = viewport.Width, viewportHeight = viewport.Height
+            };
+            File.WriteAllText(Path.Combine(directory, "space-add-layout.json"), JsonSerializer.Serialize(new
+            {
+                logical = Report(logical, DesignSurface.RenderSize), fit = Report(fit, fitViewport),
+                narrow = Report(narrow, narrowViewport), narrowOverflow
+            }));
+
+            static bool Fits(Rect bounds, Size viewport) => new Rect(viewport).Contains(bounds);
+            var card = Bounds(AppsPanel, DesignSurface);
+            if (Math.Abs(logical.Width - 233) > 0.1 || Math.Abs(logical.Height - 40) > 0.1 ||
+                !card.Contains(logical) || Math.Abs(card.Right - logical.Right - 26) > 0.1 ||
+                logical.Left < Bounds(spaceAppsHeading, DesignSurface).Right - 0.1 ||
+                logical.Bottom > Bounds(tiles, DesignSurface).Top - 1 ||
+                !Fits(fit, fitViewport) || !Fits(narrow, narrowViewport) ||
+                narrowViewport.Width > MinWidth + 1 || narrowOverflow > 0.1 ||
+                !Bounds(AppsPanel, RootLayout).Contains(narrow))
+                throw new InvalidOperationException("AI Space Add app size, alignment or viewport bounds are invalid.");
+        }
+        finally
+        {
+            Width = width;
+            Height = height;
+            RootLayout.UpdateLayout();
+        }
+    }
+
     private void TitleDrag(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (e.ClickCount == 2) { MaximizeClick(sender, e); return; }

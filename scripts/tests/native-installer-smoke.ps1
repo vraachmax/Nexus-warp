@@ -279,6 +279,13 @@ try {
             if ($card.y -lt ($layout.viewportTop - 1) -or ($card.y+$card.height) -gt ($layout.viewportBottom + 1)) { $layoutFailures += "Clipped viewport card in ${page}: $($card.name)" }
         }
     }
+    if (!(Test-Path -LiteralPath (Join-Path $screens 'space-narrow.png'))) { throw 'Missing narrow AI Space capture' }
+    $spaceAdd = Get-Content -Raw -LiteralPath (Join-Path $screens 'space-add-layout.json') | ConvertFrom-Json
+    foreach ($mode in @('logical','fit','narrow')) {
+        $bounds = $spaceAdd.$mode
+        Write-Host ("AI Space Add app {0}: x={1:F2} y={2:F2} size={3:F2}x{4:F2} viewport={5}x{6}" -f
+            $mode,$bounds.x,$bounds.y,$bounds.width,$bounds.height,$bounds.viewportWidth,$bounds.viewportHeight)
+    }
     if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-design-fixture.png'))) { throw 'Missing populated list visual fixture' }
     if (!(Test-Path -LiteralPath (Join-Path $screens 'vpn-import-fixture.png'))) { throw 'Missing expanded import visual fixture' }
     if ($layoutFailures.Count -gt 0) { throw ($layoutFailures -join '; ') }
