@@ -175,6 +175,16 @@ jobs:
       - name: Verify clean install, upgrade and uninstall
         shell: powershell
         run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -PreviousInstaller .\previous-preview\NEXUS-Native-Setup-x64.exe
+      - name: Exercise the real NEXUS installer wizard and Finish options
+        shell: powershell
+        timeout-minutes: 8
+        run: .\scripts\tests\native-installer-ui.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-Installer-Wizard-Screens
+          path: native-installer-screens/*.png
+          if-no-files-found: warn
   installed-vpn-hub:
     runs-on: windows-latest
     needs: [package]
@@ -358,6 +368,9 @@ jobs:
         with:
           name: NEXUS-Native-Windows-x64-preview
           path: native-artifact
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Install NSIS if needed
         shell: powershell
         run: |

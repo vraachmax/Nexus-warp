@@ -48,6 +48,18 @@ try {
  if (!$TestOnly) { $command+=' /tr "'+$TimestampUrl+'" /td SHA256' }
  [IO.File]::WriteAllLines((Join-Path $stage 'nexus-sign.cmd'),[string[]]@('@echo off',($command+' "%~1"'),'exit /b %errorlevel%'))
  Copy-Item (Join-Path $root 'packaging\native-installer.nsi') $stage
+ New-Item -ItemType Directory -Path (Join-Path $stage 'native-brand') | Out-Null
+ Copy-Item (Join-Path $root 'packaging\native-brand\*.bmp') (Join-Path $stage 'native-brand')
+ Push-Location $root
+ $previousArch = $env:GOARCH
+ try {
+  $env:GOARCH = 'amd64'
+  go build -trimpath -ldflags '-s -w -H=windowsgui' -o (Join-Path $stage 'NexusInstallerLaunch.exe') ./packaging/native-launch
+  if ($LASTEXITCODE -ne 0) { throw 'Installer handoff build failed' }
+ } finally {
+  $env:GOARCH = $previousArch
+  Pop-Location
+ }
  Push-Location $stage
  try {
   & $nsis /DNEXUS_SIGN /V2 native-installer.nsi

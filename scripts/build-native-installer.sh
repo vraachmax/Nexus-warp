@@ -16,6 +16,10 @@ cp guard-build/NexusWfpGuard.exe "$stage/bundle/native/"
 mv "$stage/bundle/NEXUS-Connect.exe" "$stage/bundle/mihomo.exe" "$stage/bundle/xray.exe" "$stage/bundle/wintun.dll" "$stage/bundle/NexusSetup.iso" "$stage/bundle/native/"
 cp native/README.md "$stage/bundle/README_NATIVE.md"
 cp packaging/native-installer.nsi "$stage/"
+mkdir "$stage/native-brand"
+cp packaging/native-brand/*.bmp "$stage/native-brand/"
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -H=windowsgui' \
+  -o "$stage/NexusInstallerLaunch.exe" ./packaging/native-launch
 makensis -V2 "$stage/native-installer.nsi"
 cp "$stage/NEXUS-Native-Setup-x64.exe" release/
 python3 - "$stage/bundle" <<'PY'
