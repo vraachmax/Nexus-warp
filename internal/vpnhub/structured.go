@@ -170,9 +170,21 @@ func StructuredLinks(body string)([]string,int,error){
 // CatalogSubscriptionNodes keeps the legacy inspector stable, while exposing
 // supported JSON adapters to the actual catalog and accounting for skipped rows.
 func CatalogSubscriptionNodes(ctx context.Context,link string)([]string,int,error){
- body,err:=fetchSubscription(ctx,link);if err!=nil{return nil,0,err}
- return CatalogBodyLinks(body)
+ body, err := fetchSubscription(ctx, link)
+ if err != nil { return nil, 0, &CatalogSubscriptionError{Phase: "fetch", Err: err} }
+ lines, skipped, err := CatalogBodyLinks(body)
+ if err != nil { return nil, skipped, &CatalogSubscriptionError{Phase: "content", Err: err} }
+ return lines, skipped, nil
 }
+// CatalogSubscriptionError identifies the failed phase without exposing response data.
+type CatalogSubscriptionError struct {
+ Phase string
+ Err error
+}
+
+func (e *CatalogSubscriptionError) Error() string { return e.Err.Error() }
+func (e *CatalogSubscriptionError) Unwrap() error { return e.Err }
+
 func CatalogBodyLinks(body string)([]string,int,error){
  decoded,err:=decodeSubscriptionBody(body);if err!=nil{return nil,0,err}
  if clashCandidate(decoded){return ClashLinks(decoded)}

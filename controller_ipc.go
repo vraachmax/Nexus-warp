@@ -55,9 +55,22 @@ func controllerDispatchScoped(a *api, request controllerRequest, owner string) c
  if owner!="" {r=r.WithContext(context.WithValue(r.Context(),catalogOwnerKey{},owner))}
  handler(w,r)
  res:=w.Result();defer res.Body.Close()
- body,err:=io.ReadAll(io.LimitReader(res.Body,1<<20))
- if err!=nil || !json.Valid(body) {return controllerError(500,"Ошибка ответа контроллера")}
- return controllerResponse{Status:res.StatusCode,Body:body}
+ return controllerReadResponse(request.Path,res.StatusCode,res.Body)
+}
+func controllerReadResponse(path string, status int, r io.Reader) controllerResponse {
+ limit := int64(1 << 20)
+ if path == "api/vpn-catalog" {
+  // The public projection adds a source ID to each stored row.
+  limit = maxCatalogBytes + (256 << 10)
+ }
+ body, err := io.ReadAll(io.LimitReader(r, limit+1))
+ if err != nil || int64(len(body)) > limit || !json.Valid(body) {
+  if path == "api/vpn-catalog" {
+   return catalogError(500, "catalog-reply", "Не удалось прочитать ответ каталога")
+  }
+  return controllerError(500, "Ошибка ответа контроллера")
+ }
+ return controllerResponse{Status:status,Body:body}
 }
 func controllerError(code int,message string) controllerResponse {
  b,_:=json.Marshal(map[string]string{"error":message})

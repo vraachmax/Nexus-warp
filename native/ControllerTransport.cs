@@ -21,6 +21,10 @@ internal sealed class ControllerTransport : IDisposable
     private const string ServicePipe = "NexusNativeController.v1";
     private const string BrokerPrefix = "NexusNativeBroker.";
     private const int MaxRequest = 32768, MaxResponse = 1048576;
+    // Match the bounded catalog body in controllerReadResponse and allow the IPC envelope.
+    private static int ResponseLimit(string? path) =>
+        path == "api/vpn-catalog" ? (8 << 20) + (256 << 10) + 1024 : MaxResponse;
+
     private NamedPipeServerStream? session;
     private Process? broker;
     private readonly SemaphoreSlim serial = new(1, 1);
@@ -118,7 +122,7 @@ internal sealed class ControllerTransport : IDisposable
         Array.Clear(data);
     }
 
-    private static async Task<byte[]> SendService(byte[] payload, CancellationToken ct)
+    private static async Task<byte[]> SendService(byte[] payload, int responseLimit, CancellationToken ct)
     {
         using var pipe = new NamedPipeClientStream(".", ServicePipe, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         await pipe.ConnectAsync(5000, ct);
@@ -129,7 +133,7 @@ internal sealed class ControllerTransport : IDisposable
         if (!string.Equals(process.MainModule?.FileName, expectedPath, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Неверный исполняемый файл службы NEXUS.");
         await WriteFrame(pipe, payload, ct);
-        return await ReadFrame(pipe, MaxResponse, ct);
+        return await ReadFrame(pipe, responseLimit, ct);
     }
 
     public static async Task RunBroker(string name, int parent)
@@ -160,7 +164,9 @@ internal sealed class ControllerTransport : IDisposable
             {
                 using var operation = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                 operation.CancelAfter(TimeSpan.FromMinutes(46));
-                response = await SendService(request, operation.Token);
+                using var requestBody = JsonDocument.Parse(request);
+                string? path = requestBody.RootElement.GetProperty("path").GetString();
+                response = await SendService(request, ResponseLimit(path), operation.Token);
             }
             catch (Exception) when (!lifetime.IsCancellationRequested)
             {
@@ -184,7 +190,7 @@ internal sealed class ControllerTransport : IDisposable
             try
             {
                 await WriteFrame(session!, payload, timeout.Token);
-                response = await ReadFrame(session!, MaxResponse, timeout.Token);
+                response = await ReadFrame(session!, ResponseLimit(path), timeout.Token);
             }
             catch { DisposeSession(); throw; }
             finally { Array.Clear(payload); }

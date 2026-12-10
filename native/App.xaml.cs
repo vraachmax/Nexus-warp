@@ -19,7 +19,15 @@ public partial class App : Application
         if (e.Args.Length == 2 && e.Args[0] == "--capture-ui")
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            try { var capture = new MainWindow(); capture.Show(); await Dispatcher.InvokeAsync(() => capture.CapturePages(e.Args[1]), System.Windows.Threading.DispatcherPriority.ApplicationIdle); capture.Close(); Shutdown(0); }
+            try
+            {
+                var capture = new MainWindow();
+                capture.Show();
+                await Dispatcher.InvokeAsync(() => capture.CapturePages(e.Args[1]), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                await capture.CaptureVpnCatalog(e.Args[1]);
+                capture.Close();
+                Shutdown(0);
+            }
             catch { Shutdown(1); }
             return;
         }

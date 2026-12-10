@@ -15,6 +15,8 @@ import (
 	"nexus-connect/internal/nexuscrypt"
 )
 
+var errNoCatalogNodes = errors.New("Нет поддерживаемых сетевым движком узлов")
+
 // Both modes use the same canonical parser and IDs. Import never starts
 // a tunnel, modifies system routes, changes the AI pin or creates a VM.
 func loadNodeCatalog(ctx context.Context, root, link string, deviceID bool) (string, map[string]map[string]any, []map[string]string, int, error) {
@@ -37,7 +39,7 @@ func loadNodeCatalog(ctx context.Context, root, link string, deviceID bool) (str
 	}
 	nodes, choices, skipped := catalogNodes(lines)
  skipped += skippedFormat
-	if len(nodes) == 0 { return "", nil, nil, skipped, errors.New("Нет поддерживаемых сетевым движком узлов") }
+	if len(nodes) == 0 { return "", nil, nil, skipped, errNoCatalogNodes }
 	return normalized, nodes, choices, skipped, nil
 }
 
@@ -95,7 +97,7 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
  defer catalogMutex.Unlock()
  store:=newCatalogStore(root)
  data,err:=store.read()
- if err!=nil{fail(w,500,err);return}
+ if err!=nil{writeCatalogError(w,500,"catalog-store","Не удалось прочитать защищённый каталог VPN");return}
  switch body.Action {
  case "import","refresh":
   link,device:=body.Link,body.DeviceID
@@ -104,14 +106,39 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
    if src==nil{fail(w,404,errors.New("Подписка не найдена"));return}
    link,device=src.Link,src.DeviceID
   }
-  if device && os.MkdirAll(root,0700)!=nil {fail(w,500,errCatalogStore);return}
+  if device && os.MkdirAll(root,0700)!=nil {writeCatalogError(w,500,"catalog-store",errCatalogStore.Error());return}
   normalized,_,choices,skipped,e:=loadNodeCatalog(r.Context(),root,link,device)
-  if e!=nil{fail(w,400,e);return}
-  if e=data.upsert(normalized,device,choices,skipped);e!=nil{fail(w,400,e);return}
-  if e=store.write(data);e!=nil{fail(w,500,e);return}
+  if e != nil { catalogImportError(w, e); return }
+  if e=data.upsert(normalized,device,choices,skipped);e!=nil{writeCatalogError(w,400,"catalog-limit",e.Error());return}
+  if e=store.write(data);e!=nil{writeCatalogError(w,500,"catalog-store",errCatalogStore.Error());return}
  case "remove":
   if !data.remove(body.SourceID){fail(w,404,errors.New("Подписка не найдена"));return}
   if e:=store.write(data);e!=nil{fail(w,500,e);return}
  }
  send(w,200,data.public())
+}
+
+
+// Keep the VPN Hub diagnostic vocabulary independent of provider messages.
+func catalogImportError(w http.ResponseWriter, err error) {
+ var subscription *vpnhub.CatalogSubscriptionError
+ switch {
+ case errors.As(err, &subscription) && subscription.Phase == "fetch":
+  writeCatalogError(w,400, "catalog-fetch", "Не удалось получить подписку. Проверьте её доступность и срок действия")
+ case errors.Is(err, errNoCatalogNodes) || subscription != nil:
+  writeCatalogError(w,400, "catalog-content", "Подписка пуста или не содержит поддерживаемых серверов")
+ case errors.Is(err, vpnhub.ErrEncryptedHapp):
+  writeCatalogError(w,400, "catalog-format", "Запросите у провайдера совместимую ссылку подписки")
+ default:
+  writeCatalogError(w,400, "catalog-input", "Проверьте ссылку и параметры импорта")
+ }
+}
+
+func catalogError(status int, code, message string) controllerResponse {
+ body, _ := json.Marshal(map[string]string{"code": code, "error": message})
+ return controllerResponse{Status: status, Body: body}
+}
+
+func writeCatalogError(w http.ResponseWriter, status int, code, message string) {
+ send(w, status, map[string]string{"code": code, "error": message})
 }

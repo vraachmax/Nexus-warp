@@ -247,6 +247,17 @@ try {
     Write-Host 'PASS: NEXUS Crypt issue, DPAPI key, import, refresh and remove'
     $listed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
     if ($listed.status -ne 200 -or $listed.body.sources[0].id -ne $catalogID) { throw 'Catalog restore failed' }
+    $rejectedCatalog = Invoke-Controller 'api/vpn-catalog' 'POST' @{
+        action='import';link='fixture-unsupported-format';consent=$true
+    }
+    if ($rejectedCatalog.status -ne 400 -or $rejectedCatalog.body.code -ne 'catalog-input' -or
+        $rejectedCatalog.body.error -like '*fixture-unsupported-format*') { throw 'Expected a safe import diagnostic' }
+    $afterRejection = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
+    if ($afterRejection.status -ne 200 -or $afterRejection.body.sources.Count -ne $listed.body.sources.Count -or
+        $afterRejection.body.nodes.Count -ne $listed.body.nodes.Count -or
+        $afterRejection.body.sources[0].id -ne $catalogID -or
+        $afterRejection.body.nodes[0].id -ne $listed.body.nodes[0].id) { throw 'Rejected import changed saved catalog' }
+    Write-Host 'PASS: installed authenticated IPC rejected synthetic import with a safe diagnostic and preserved the DPAPI catalog'
     $updated = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='refresh';sourceID=$catalogID;consent=$true}
     if ($updated.status -ne 200 -or $updated.body.sources.Count -ne 1 -or $updated.body.sources[0].id -ne $catalogID) { throw 'Catalog refresh failed' }
     $removed = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='remove';sourceID=$catalogID;consent=$true}
@@ -266,6 +277,10 @@ try {
     foreach ($screen in @('vpn.png','space.png','settings.png','vpn-fit.png','space-fit.png','settings-fit.png')) {
         if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing WPF screen $screen" }
     }
+    foreach ($screen in @('vpn-subscription-pending.png','vpn-subscription-failure.png','vpn-subscription-large.png')) {
+        if (!(Test-Path -LiteralPath (Join-Path $screens $screen))) { throw "Missing installed subscription fixture screen $screen" }
+    }
+    Write-Host 'PASS: installed WPF subscription DTO fixture rendered regions, kept the catalog interactive while pending, preserved selection after partial/rejected replies, and rendered 2000 entries without connecting'
     $layoutFailures = @()
     foreach ($page in @('vpn','space','settings')) {
         $layoutPath = Join-Path $screens "$page-layout.json"
