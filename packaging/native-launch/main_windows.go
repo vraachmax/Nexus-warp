@@ -31,7 +31,11 @@ func ordinaryToken(token windows.Token) (*windows.SID, bool) {
 		return nil, false
 	}
 	var label [128]byte
-	if windows.GetTokenInformation(token, windows.TokenIntegrityLevel, &label[0], uint32(len(label)), &size) != nil {
+	if err := windows.GetTokenInformation(token, windows.TokenIntegrityLevel, nil, 0, &size); err != windows.ERROR_INSUFFICIENT_BUFFER ||
+		size < uint32(unsafe.Sizeof(windows.Tokenmandatorylabel{})) || size > uint32(len(label)) {
+		return nil, false
+	}
+	if windows.GetTokenInformation(token, windows.TokenIntegrityLevel, &label[0], size, &size) != nil {
 		return nil, false
 	}
 	integrity := (*windows.Tokenmandatorylabel)(unsafe.Pointer(&label[0])).Label.Sid

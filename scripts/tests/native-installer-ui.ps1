@@ -130,11 +130,13 @@ public static class NexusSetupUi {
             var buffer = Marshal.AllocHGlobal(256);
             try {
                 int size;
-                if (!GetTokenInformation(token, 20, buffer, 256, out size))
-                    throw new InvalidOperationException("Cannot query token elevation");
+                const int elevationSize = sizeof(int);
+                if (!GetTokenInformation(token, 20, buffer, elevationSize, out size))
+                    throw new InvalidOperationException("TokenElevation Win32 error: " + Marshal.GetLastWin32Error());
                 bool elevated = Marshal.ReadInt32(buffer) != 0;
-                if (!GetTokenInformation(token, 25, buffer, 256, out size))
-                    throw new InvalidOperationException("Cannot query token integrity");
+                GetTokenInformation(token, 25, IntPtr.Zero, 0, out size);
+                if (size <= 0 || size > 256 || !GetTokenInformation(token, 25, buffer, size, out size))
+                    throw new InvalidOperationException("TokenIntegrityLevel Win32 error: " + Marshal.GetLastWin32Error());
                 using (var identity = new WindowsIdentity(token)) {
                     return new TokenInfo { Elevated = elevated,
                         Integrity = new SecurityIdentifier(Marshal.ReadIntPtr(buffer)).Value,
@@ -273,9 +275,11 @@ function Test-CheckedLaunch($Setup) {
             (Get-Process -Id $shellPid).SessionId -eq $Setup.Process.SessionId
     } else { $ordinaryShell = $false }
 
+    Write-Host "Eligible ordinary shell in the installer session: $ordinaryShell"
     Click-Control $Setup 'Готово'
     if ($ordinaryShell) {
         $gui = Wait-Ui {
+            if (Find-Dialog $Setup 'Откройте NEXUS через меню*') { throw 'Safe fallback appeared despite an eligible shell' }
             $processes = @(Get-Process NEXUS-Desktop -ErrorAction SilentlyContinue)
             if ($processes.Count -gt 1) { throw 'Finish launched multiple desktop processes' }
             if ($processes.Count -eq 1 -and $processes[0].MainWindowHandle -ne 0) { return $processes[0] }
