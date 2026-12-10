@@ -62,6 +62,40 @@ if ($VerifyVpnHub) {
         Write-Host "PASS: installed controller reports guest App Manager unavailable ($($guest.body.guest))"
         Write-Host 'PASS: fresh installed Windows controller with no profiles'
         & (Join-Path $PSScriptRoot 'installed-vpn-hub.ps1') (Join-Path $installDir 'native\NEXUS-Desktop.exe')
+        $savedVpc = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
+        if ($savedVpc.status -ne 200 -or @($savedVpc.body.nodes).Count -ne 1 -or
+            @($savedVpc.body.sources).Count -ne 1 -or $savedVpc.body.nodes[0].engine -ne 'xray' -or
+            $savedVpc.body.nodes[0].protocol -ne 'vless') { throw 'Expected only the accepted synthetic gRPC multi node in DPAPI' }
+        $vlessTarget = @{
+            sourceID=$savedVpc.body.nodes[0].sourceID;nodeID=$savedVpc.body.nodes[0].id;consent=$true
+        }
+        $validation = Invoke-Controller 'api/vpn-tun' 'POST' ($vlessTarget + @{action='validate-auto'})
+        $legacy = Invoke-Controller 'api/vpn-tun' 'POST' ($vlessTarget + @{action='validate'})
+        $tun = Invoke-Controller 'api/vpn-tun' 'POST' @{action='state'}
+        if ($validation.status -ne 200 -or $validation.body.valid -ne $true -or
+            $validation.body.engine -ne 'xray' -or $validation.body.active -ne $false -or
+            $legacy.status -ne 400 -or $tun.status -ne 200 -or $tun.body.active -ne $false -or
+            $tun.body.adapter -ne $false) { throw 'Packaged Xray gRPC multi must validate without TUN and reject Mihomo' }
+        Write-Host 'PASS: real Named Pipe resolved the saved VLESS profile; bundled Xray accepted it offline, Mihomo refused it, no TUN activated'
+        $redacted = Invoke-Controller 'api/subscription-preview' 'POST' @{
+            link='vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tls&type=grpc&mode=multi#REDACTION_SENTINEL'
+            consent=$true
+        }
+        if ($redacted.status -ne 400 -or $redacted.body.diagnostic.malformedParameters -ne 1 -or
+            ($redacted.body | ConvertTo-Json -Depth 6) -match 'REDACTION_SENTINEL|diagnostic-fixture|12345678') {
+            throw 'Named Pipe did not return a fully redacted diagnostic'
+        }
+        $fixtureScreens = (New-Item -ItemType Directory -Path 'native-vless-screens' -Force).FullName
+        $capture = Start-Process -FilePath (Join-Path $installDir 'native\NEXUS-Desktop.exe') -ArgumentList @('--capture-ui',('"' + $fixtureScreens + '"')) -PassThru
+        if (!$capture.WaitForExit(30000)) { $capture.Kill(); throw 'Installed VLESS diagnostic capture timed out' }
+        if ($capture.ExitCode -ne 0 -or !(Test-Path -LiteralPath (Join-Path $fixtureScreens 'vpn-subscription-diagnostic.png'))) {
+            throw 'Installed diagnostic counts and redaction fixture failed'
+        }
+        Write-Host 'PASS: installed WPF rendered the combined parse, parameter, security and transport diagnostic fixture'
+        @{
+            importable=1; engine='xray'; offlineConfigValid=$true; mihomoFallbackRejected=$true
+            active=$false; previousCatalogPreserved=$true; rejection=$redacted.body.diagnostic
+        } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath 'vless-import-evidence.json' -Encoding UTF8
     } finally {
         if (Test-Path -LiteralPath $uninstaller) {
             $process = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru

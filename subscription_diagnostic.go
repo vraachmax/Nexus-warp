@@ -7,12 +7,24 @@ import (
 	"nexus-connect/internal/vpnhub"
 )
 
+type catalogRejections struct {
+	ParseSkipped         int `json:"parseSkipped"`
+	MalformedParameters  int `json:"malformedParameters"`
+	UnsupportedSecurity  int `json:"unsupportedSecurity"`
+	UnsupportedTransport int `json:"unsupportedTransport"`
+	OtherRejected        int `json:"otherRejected"`
+}
+
+func (r catalogRejections) total() int {
+	return r.ParseSkipped + r.MalformedParameters + r.UnsupportedSecurity + r.UnsupportedTransport + r.OtherRejected
+}
+
 type catalogDiagnostic struct {
-	Format               string `json:"format"`
-	Reason               string `json:"reason,omitempty"`
-	Importable           int    `json:"importable"`
-	Skipped              int    `json:"skipped"`
-	UnsupportedTransport int    `json:"unsupportedTransport"`
+	Format     string `json:"format"`
+	Reason     string `json:"reason,omitempty"`
+	Importable int    `json:"importable"`
+	Skipped    int    `json:"skipped"`
+	catalogRejections
 }
 
 type catalogContentError struct{ diagnostic catalogDiagnostic }
@@ -38,12 +50,12 @@ func subscriptionCandidates(ctx context.Context, root, link string, deviceID boo
 	return vpnhub.CatalogCandidates{Format: "share-links", Lines: []string{link}}, nil
 }
 
-func evaluateCatalog(candidates vpnhub.CatalogCandidates) (map[string]map[string]any, []map[string]string, catalogDiagnostic) {
-	nodes, rows, rejected, unsupported := catalogNodes(candidates.Lines)
+func evaluateCatalog(candidates vpnhub.CatalogCandidates, allowGRPCMulti bool) (map[string]map[string]any, []map[string]string, catalogDiagnostic) {
+	nodes, rows, rejected := catalogNodes(candidates.Lines, allowGRPCMulti)
+	rejected.ParseSkipped = candidates.Skipped
 	diagnostic := catalogDiagnostic{
 		Format: candidates.Format, Reason: candidates.Reason,
-		Importable: len(rows), Skipped: rejected + candidates.Skipped,
-		UnsupportedTransport: unsupported,
+		Importable: len(rows), Skipped: rejected.total(), catalogRejections: rejected,
 	}
 	if diagnostic.Reason == "" && len(rows) == 0 {
 		diagnostic.Reason = "no-valid-servers"

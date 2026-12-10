@@ -39,8 +39,9 @@ func TestSubscriptionDiagnosticFixtures(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			candidates, err := vpnhub.ParseCatalogBody(tc.body)
-			_, rows, got := evaluateCatalog(candidates)
-			want := catalogDiagnostic{tc.format, tc.reason, tc.importable, tc.skipped, tc.transport}
+			_, rows, got := evaluateCatalog(candidates, true)
+			want := catalogDiagnostic{Format: tc.format, Reason: tc.reason, Importable: tc.importable, Skipped: tc.skipped,
+				catalogRejections: catalogRejections{ParseSkipped: tc.skipped - tc.transport, UnsupportedTransport: tc.transport}}
 			if got != want || len(rows) != tc.importable || (err != nil && tc.reason == "") {
 				t.Fatalf("diagnostic mismatch: got %+v want %+v", got, want)
 			}

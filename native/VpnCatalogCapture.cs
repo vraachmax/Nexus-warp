@@ -103,8 +103,9 @@ public partial class MainWindow
 
         var redacted = JsonSerializer.SerializeToElement(new
         {
-            format = "share-links", reason = "no-valid-servers", importable = 0, skipped = 1,
-            unsupportedTransport = 1, raw = "RAW_PRIVATE_PAYLOAD"
+            format = "share-links", reason = "no-valid-servers", importable = 0, skipped = 4,
+            parseSkipped = 1, malformedParameters = 1, unsupportedSecurity = 1,
+            unsupportedTransport = 1, otherRejected = 0, raw = "RAW_PRIVATE_PAYLOAD"
         });
         Task<JsonElement> ContentFailure() => Task.FromException<JsonElement>(
             new ControllerRequestException("RAW_PRIVATE_PAYLOAD", "catalog-content", redacted));
@@ -112,14 +113,18 @@ public partial class MainWindow
         string importDiagnostic = subscriptionStatus.Text;
         await RunSubscriptionPreview(ContentFailure);
         Assert(subscriptionStatus.IsVisible && subscriptionStatus.Text == importDiagnostic &&
-            importDiagnostic.Contains("Неподдерживаемый транспорт: 1.", StringComparison.Ordinal) &&
+            importDiagnostic.Contains("Отброшено при разборе: 1.", StringComparison.Ordinal) &&
+            importDiagnostic.Contains("Некорректные или отсутствующие параметры: 1.", StringComparison.Ordinal) &&
+            importDiagnostic.Contains("Неподдерживаемый режим безопасности: 1.", StringComparison.Ordinal) &&
+            importDiagnostic.Contains("Неподдерживаемый транспорт или его параметры: 1.", StringComparison.Ordinal) &&
             !importDiagnostic.Contains("RAW_PRIVATE_PAYLOAD", StringComparison.Ordinal) &&
             ReferenceEquals(Nodes.SelectedItem, selected), "shared redacted preview and import diagnostic");
         Capture("vpn-subscription-diagnostic");
 
         await RunSubscriptionPreview(() => Task.FromResult(JsonSerializer.SerializeToElement(new
         {
-            diagnostic = new { format = "structured-json", importable = 1, skipped = 2, unsupportedTransport = 0 },
+            diagnostic = new { format = "structured-json", importable = 1, skipped = 2, parseSkipped = 2,
+                malformedParameters = 0, unsupportedSecurity = 0, unsupportedTransport = 0, otherRejected = 0 },
             raw = "RAW_PRIVATE_PAYLOAD"
         })));
         Assert(subscriptionStatus.Text.Contains("Пригодны: 1. Пропущено: 2.", StringComparison.Ordinal) &&

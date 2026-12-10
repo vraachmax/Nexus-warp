@@ -23,11 +23,11 @@ func largeSubscriptionCatalog(t *testing.T) savedCatalog {
 		if err != nil || len(parsed) != len(lines) || unsupported != 0 {
 			t.Fatal("synthetic HTTPS response body did not parse")
 		}
-		_, rows, skipped, _ := catalogNodes(parsed)
-		if len(rows) != len(lines) || skipped != 0 {
+		_, rows, rejected := catalogNodes(parsed, true)
+		if len(rows) != len(lines) || rejected.total() != 0 {
 			t.Fatal("synthetic supported servers did not all parse")
 		}
-		if err := data.upsert(fmt.Sprintf("https://source-%d.invalid/list", source), false, rows, skipped); err != nil {
+		if err := data.upsert(fmt.Sprintf("https://source-%d.invalid/list", source), false, rows, rejected.total()); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -17,34 +17,52 @@ import (
 
 // Both modes use the same canonical parser and IDs. Import never starts
 // a tunnel, modifies system routes, changes the AI pin or creates a VM.
-func loadNodeCatalog(ctx context.Context, root, link string, deviceID bool) (string, map[string]map[string]any, []map[string]string, int, error) {
+func loadNodeCatalog(ctx context.Context, root, link string, deviceID, allowGRPCMulti bool) (string, map[string]map[string]any, []map[string]string, catalogDiagnostic, error) {
 	normalized, err := vpnhub.NormalizeImport(link)
-	if err != nil { return "", nil, nil, 0, err }
-	if vpnhub.IsHappEncrypted(normalized) { return "", nil, nil, 0, vpnhub.ErrEncryptedHapp }
+	if err != nil { return "", nil, nil, catalogDiagnostic{}, err }
+	if vpnhub.IsHappEncrypted(normalized) { return "", nil, nil, catalogDiagnostic{}, vpnhub.ErrEncryptedHapp }
 	resolved := normalized
-	if nexuscrypt.IsLink(normalized) { resolved, err = openCryptSubscription(root,normalized); if err!=nil{return "",nil,nil,0,err} }
- candidates, err := subscriptionCandidates(ctx, root, resolved, deviceID)
- if err != nil && candidates.Reason == "" { return "", nil, nil, 0, err }
- nodes, choices, diagnostic := evaluateCatalog(candidates)
- if diagnostic.Reason != "" {
-  return "", nil, nil, diagnostic.Skipped, &catalogContentError{diagnostic}
- }
- return normalized, nodes, choices, diagnostic.Skipped, nil
+	if nexuscrypt.IsLink(normalized) { resolved, err = openCryptSubscription(root,normalized); if err!=nil{return "",nil,nil,catalogDiagnostic{},err} }
+	candidates, err := subscriptionCandidates(ctx, root, resolved, deviceID)
+	if err != nil && candidates.Reason == "" { return "", nil, nil, catalogDiagnostic{}, err }
+	nodes, choices, diagnostic := evaluateCatalog(candidates, allowGRPCMulti)
+	if diagnostic.Reason != "" {
+		return "", nil, nil, diagnostic, &catalogContentError{diagnostic}
+	}
+	return normalized, nodes, choices, diagnostic, nil
 }
 
-func catalogNodes(lines []string) (map[string]map[string]any, []map[string]string, int, int) {
+func catalogNodes(lines []string, allowGRPCMulti bool) (map[string]map[string]any, []map[string]string, catalogRejections) {
 	nodes := make(map[string]map[string]any)
 	choices := []map[string]string{}
-	skipped, unsupportedTransport := 0, 0
+	rejected := catalogRejections{}
 	for _, line := range lines {
 		n, err := desktopNode(line)
 		if err != nil {
-   skipped++
-   if errors.Is(err, errUnsupportedCatalogTransport) { unsupportedTransport++ }
-   continue
-  }
+			switch {
+			case errors.Is(err, errMalformedCatalogParameters):
+				rejected.MalformedParameters++
+			case errors.Is(err, errUnsupportedCatalogSecurity):
+				rejected.UnsupportedSecurity++
+			case errors.Is(err, errUnsupportedCatalogTransport):
+				rejected.UnsupportedTransport++
+			default:
+				rejected.OtherRejected++
+			}
+			continue
+		}
+		if usesGRPCMulti(n) {
+			if !allowGRPCMulti {
+				rejected.UnsupportedTransport++
+				continue
+			}
+			if _, err := xrayOutbound(n); err != nil {
+				rejected.UnsupportedTransport++
+				continue
+			}
+		}
 		raw, err := json.Marshal(n)
-		if err != nil { skipped++; continue }
+		if err != nil { rejected.OtherRejected++; continue }
 		id := fmt.Sprintf("%x", sha256.Sum256(raw))
 		if nodes[id] != nil { continue }
 		nodes[id] = n
@@ -62,7 +80,7 @@ func catalogNodes(lines []string) (map[string]map[string]any, []map[string]strin
 		}
 		choices = append(choices, map[string]string{"id":id, "label":label, "protocol":fmt.Sprint(n["type"]),"engine":selectTunEngine(n)})
 	}
-	return nodes, choices, skipped, unsupportedTransport
+	return nodes, choices, rejected
 }
 
 // Persistent catalog actions are scoped to the authenticated Windows broker account.
@@ -91,6 +109,7 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
  store:=newCatalogStore(root)
  data,err:=store.read()
  if err!=nil{writeCatalogError(w,500,"catalog-store","Не удалось прочитать защищённый каталог VPN");return}
+ var diagnostic *catalogDiagnostic
  switch body.Action {
  case "import","refresh":
   link,device:=body.Link,body.DeviceID
@@ -100,15 +119,18 @@ func (a *api) vpnCatalog(w http.ResponseWriter, r *http.Request) {
    link,device=src.Link,src.DeviceID
   }
   if device && os.MkdirAll(root,0700)!=nil {writeCatalogError(w,500,"catalog-store",errCatalogStore.Error());return}
-  normalized,_,choices,skipped,e:=loadNodeCatalog(r.Context(),root,link,device)
+  normalized,_,choices,result,e:=loadNodeCatalog(r.Context(),root,link,device,true)
   if e != nil { catalogImportError(w, e); return }
-  if e=data.upsert(normalized,device,choices,skipped);e!=nil{writeCatalogError(w,400,"catalog-limit",e.Error());return}
+  if e=data.upsert(normalized,device,choices,result.Skipped);e!=nil{writeCatalogError(w,400,"catalog-limit",e.Error());return}
   if e=store.write(data);e!=nil{writeCatalogError(w,500,"catalog-store",errCatalogStore.Error());return}
+  diagnostic = &result
  case "remove":
   if !data.remove(body.SourceID){fail(w,404,errors.New("Подписка не найдена"));return}
   if e:=store.write(data);e!=nil{fail(w,500,e);return}
  }
- send(w,200,data.public())
+ reply := data.public()
+ if diagnostic != nil {reply["diagnostic"] = diagnostic}
+ send(w,200,reply)
 }
 
 

@@ -79,7 +79,16 @@ func xrayOutbound(n map[string]any)(map[string]any,error){
  case "tcp":
  case "grpc":
   g,ok:=n["grpc-opts"].(map[string]string);if !ok||g["grpc-service-name"]==""{return nil,errXrayUnsupported}
-  stream["grpcSettings"]=map[string]any{"serviceName":g["grpc-service-name"]}
+  settings := map[string]any{"serviceName": g["grpc-service-name"]}
+  switch g["grpc-mode"] {
+  case "":
+  case grpcMultiMode:
+   if p != "vless" || n["udp"] == false || nodeString(n,"flow") != "" { return nil, errXrayUnsupported }
+   // Xray v26.10.31 dial.go selects TunMulti when this flag is set.
+   settings["multiMode"] = true
+  default: return nil, errXrayUnsupported
+  }
+  stream["grpcSettings"] = settings
  case "ws":
   w,ok:=n["ws-opts"].(map[string]any);if !ok{return nil,errXrayUnsupported}
   settings:=map[string]any{}
@@ -104,6 +113,7 @@ func xrayOutbound(n map[string]any)(map[string]any,error){
 // Xray is preferred for the supported VLESS/Trojan subset. Explicit UDP
 // disabling cannot currently be represented by this Xray adapter.
 func selectTunEngine(n map[string]any)string{
+ if usesGRPCMulti(n) { return "xray" }
  if n["udp"]==false{return "mihomo"}
  if _,e:=xrayOutbound(n);e==nil{return "xray"}
  return "mihomo"

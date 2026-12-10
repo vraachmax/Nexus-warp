@@ -5,6 +5,11 @@ on:
   push:
     branches: [main, feature/native-windows-client-v2]
   workflow_dispatch:
+    inputs:
+      vless_import_only:
+        description: Run packaged VPN Hub import checks without release or signing gates
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -83,6 +88,7 @@ jobs:
           if (!$state.edition) { throw 'Missing host information' }
           Write-Host "Windows edition: $($state.edition); Hyper-V service available: $($state.hyperv)"
       - name: Open the guest browser with its WebView2 runtime
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vless_import_only) }}
         shell: powershell
         run: |
           $sdk = "$env:RUNNER_TEMP/webview.zip"
@@ -93,6 +99,7 @@ jobs:
           Copy-Item "$env:RUNNER_TEMP/webview/lib/net462/Microsoft.Web.WebView2.Core.dll","$env:RUNNER_TEMP/webview/lib/net462/Microsoft.Web.WebView2.Wpf.dll","$env:RUNNER_TEMP/webview/runtimes/win-x64/native/WebView2Loader.dll" desktop/BrowserLib
           & .\desktop\Browser.ps1 -SelfTest
       - name: Start Hyper-V test machine and recover its disk
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vless_import_only) }}
         shell: powershell
         run: |
           python -m pip install pycdlib==1.15.0
@@ -134,6 +141,7 @@ jobs:
             release/NEXUS-Native-Windows-x64.sha256
           if-no-files-found: error
   scm-probe-fixture:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vless_import_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -157,6 +165,7 @@ jobs:
           path: ${{ runner.temp }}/nexus-scm-probe.iso
           if-no-files-found: error
   native-installer-lifecycle:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vless_import_only) }}
     runs-on: windows-latest
     needs: [package]
     steps:
@@ -188,7 +197,16 @@ jobs:
       - name: Verify the installed VPN Hub through its real Windows controls
         shell: powershell
         run: .\scripts\tests\native-installer-smoke.ps1 -Installer .\native-artifact\NEXUS-Native-Setup-x64.exe -VerifyVpnHub
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-VLESS-Import-Evidence
+          path: |
+            vless-import-evidence.json
+            native-vless-screens/vpn-subscription-diagnostic.png
+          if-no-files-found: warn
   native-installer-smoke:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vless_import_only) }}
     runs-on: windows-latest
     needs: [windows, package, scm-probe-fixture]
     steps:
@@ -349,6 +367,7 @@ jobs:
             native-screens/*-layout.json
           if-no-files-found: error
   authenticode-smoke:
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.vless_import_only) }}
     runs-on: windows-latest
     timeout-minutes: 15
     needs: [package]

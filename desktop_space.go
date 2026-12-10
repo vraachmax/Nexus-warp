@@ -40,9 +40,11 @@ var gatewayDone chan struct{}
 var gatewayNotice string
 
 // Parse only transports we implement. Unsupported nodes never become direct routes.
-const desktopNodeUnavailable = "В подписке требуется VLESS или Trojan с TLS/Reality, TCP или WebSocket"
-
-var errUnsupportedCatalogTransport = errors.New(desktopNodeUnavailable)
+var (
+	errMalformedCatalogParameters = errors.New("Параметры VPN-профиля отсутствуют или некорректны")
+	errUnsupportedCatalogSecurity = errors.New("Режим безопасности VPN-профиля не поддерживается")
+	errUnsupportedCatalogTransport = errors.New("Транспорт или его параметры не поддерживаются")
+)
 
 func desktopNode(line string) (map[string]any, error) {
 	if strings.HasPrefix(line, "socks://") || strings.HasPrefix(line, "socks5://") {
@@ -57,18 +59,23 @@ func desktopNode(line string) (map[string]any, error) {
 	if strings.HasPrefix(line, "ss://") {
 		return shadowsocksNode(line)
 	}
-	unavailable := errors.New(desktopNodeUnavailable)
 	u, e := url.Parse(line)
 	if e != nil || u.User == nil || u.User.Username() == "" || u.Hostname() == "" || (u.Scheme != "vless" && u.Scheme != "trojan") {
-		return nil, unavailable
+		return nil, errMalformedCatalogParameters
 	}
 	q, e := url.ParseQuery(u.RawQuery)
-	if e != nil {return nil, unavailable}
+	if e != nil {return nil, errMalformedCatalogParameters}
 	port, e := strconv.Atoi(u.Port())
 	if e != nil || port < 1 || port > 65535 {
-		return nil, unavailable
+		return nil, errMalformedCatalogParameters
 	}
 	transport := q.Get("type")
+	grpcOption := q.Has("serviceName") || q.Has("authority") ||
+		q.Get("mode") == grpcMultiMode || q.Get("mode") == "gun" || q.Get("mode") == "guna"
+	if u.Scheme == "vless" && transport != "grpc" && grpcOption {
+		if transport == "" { return nil, errMalformedCatalogParameters }
+		return nil, errUnsupportedCatalogTransport
+	}
 	if transport == "" {
 		transport = "tcp"
 	}
@@ -80,23 +87,27 @@ func desktopNode(line string) (map[string]any, error) {
 	// Do not silently ignore options that affect the new transport's semantics.
 	if transport == "xhttp" || transport == "httpupgrade" {
 		for k, values := range q {
-			if len(values)!=1 { return nil, unavailable }
+			if len(values)!=1 { return nil, errMalformedCatalogParameters }
 			switch k {
 			case "type","security","sni","fp","pcs","pbk","sid","flow","alpn","host","path","mode","encryption","udp":
-			default: return nil, errors.New("Неподдерживаемый параметр транспорта XHTTP/HTTPUpgrade")
+			default: return nil, errUnsupportedCatalogTransport
 			}
 		}
-		if q.Get("encryption")!="" && q.Get("encryption")!="none" { return nil, unavailable }
-		if transport=="httpupgrade" && q.Get("mode")!="" { return nil, unavailable }
+		if q.Get("encryption")!="" && q.Get("encryption")!="none" { return nil, errUnsupportedCatalogSecurity }
+		if transport=="httpupgrade" && q.Get("mode")!="" { return nil, errUnsupportedCatalogTransport }
 	}
-	if transport=="xhttp" && u.Scheme!="vless" { return nil, unavailable }
+	if transport=="xhttp" && u.Scheme!="vless" { return nil, errUnsupportedCatalogTransport }
 	security := q.Get("security")
 	if security != "tls" && !(u.Scheme == "trojan" && security == "") && !(security == "reality" && u.Scheme == "vless") {
-		return nil, unavailable
+		return nil, errUnsupportedCatalogSecurity
+	}
+	if u.Scheme == "vless" && q.Has("encryption") && q.Get("encryption") != "none" {
+		if q.Get("encryption") == "" { return nil, errMalformedCatalogParameters }
+		return nil, errUnsupportedCatalogSecurity
 	}
 	n := map[string]any{"name": "Nexus tunnel", "type": u.Scheme, "server": u.Hostname(), "port": port, "network": transport, "tls": true, "skip-cert-verify": false}
 	if udp:=q.Get("udp");udp!=""{
-  if udp!="true"&&udp!="false"{return nil,unavailable}
+  if udp!="true"&&udp!="false"{return nil,errMalformedCatalogParameters}
   n["udp"]=udp=="true"
  }
  if u.Scheme == "trojan" {
@@ -114,9 +125,10 @@ func desktopNode(line string) (map[string]any, error) {
 		}
 	}
 	if pins, present := q["pcs"]; present {
-        if len(pins)!=1 || security=="reality" {return nil,unavailable}
+        if len(pins)!=1 {return nil,errMalformedCatalogParameters}
+        if security=="reality" {return nil,errUnsupportedCatalogSecurity}
         raw,err:=hex.DecodeString(strings.ReplaceAll(pins[0],":",""))
-        if err!=nil || len(raw)!=sha256.Size {return nil, errors.New("Требуется один отпечаток SHA-256 сертификата VPN-узла")}
+        if err!=nil || len(raw)!=sha256.Size {return nil, errMalformedCatalogParameters}
         n["fingerprint"]=hex.EncodeToString(raw)
     }
     if fp := q.Get("fp"); fp != "" {
@@ -124,7 +136,7 @@ func desktopNode(line string) (map[string]any, error) {
 	}
 	if security == "reality" {
 		if q.Get("pbk") == "" || q.Get("sni") == "" {
-			return nil, unavailable
+			return nil, errMalformedCatalogParameters
 		}
 		n["reality-opts"] = map[string]string{"public-key": q.Get("pbk"), "short-id": q.Get("sid")}
 		if q.Get("fp") == "" {
@@ -132,10 +144,9 @@ func desktopNode(line string) (map[string]any, error) {
 		}
 	}
 	if transport == "grpc" {
-		if q.Get("serviceName") == "" || (q.Get("mode") != "" && q.Get("mode") != "gun") {
-			return nil, unavailable
-		}
-		n["grpc-opts"] = map[string]string{"grpc-service-name": q.Get("serviceName")}
+		options, err := grpcNodeOptions(u, q)
+		if err != nil { return nil, err }
+		n["grpc-opts"] = options
 	}
 	if alpn := q.Get("alpn"); alpn != "" {
 		n["alpn"] = strings.Split(alpn, ",")
@@ -145,7 +156,7 @@ func desktopNode(line string) (map[string]any, error) {
 	}
 	if transport=="xhttp" {
 		mode:=q.Get("mode")
-		switch mode {case "", "auto","stream-one","stream-up","packet-up": default:return nil, unavailable}
+		switch mode {case "", "auto","stream-one","stream-up","packet-up": default:return nil, errUnsupportedCatalogTransport}
 		opts:=map[string]any{}
 		if v:=q.Get("path");v!=""{opts["path"]=v}
 		if v:=q.Get("host");v!=""{opts["host"]=v}
@@ -488,7 +499,7 @@ func (a *api) desktopSpace(w http.ResponseWriter, r *http.Request) {
 		body.Link = string(plain)
 		clear(plain)
 	}
-	normalized, nodes, choices, _, err := loadNodeCatalog(r.Context(), a.service.Root, body.Link, body.DeviceID)
+	normalized, nodes, choices, _, err := loadNodeCatalog(r.Context(), a.service.Root, body.Link, body.DeviceID, false)
 	if err != nil {
 		fail(w, 400, err)
 		return

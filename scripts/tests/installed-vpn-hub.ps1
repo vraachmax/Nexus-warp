@@ -297,6 +297,81 @@ function Assert-Selection([string]$ExpectedLabel) {
     }
 }
 
+function Open-SubscriptionInput([string]$SyntheticLink) {
+    $add = Wait-Ui 'VPN Hub add subscription' {
+        $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) '+  Добавить ссылку'
+        if ($item -and $item.Current.IsEnabled) { $item }
+    }
+    Invoke-Button $add
+    $inputBox = Wait-Ui 'subscription password input' {
+        $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) 'Ссылка подписки'
+        if ($item -and $item.Current.IsEnabled -and !$item.Current.IsOffscreen) { $item }
+    }
+    $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($SyntheticLink)
+}
+
+function Invoke-SubscriptionButton([string]$Name) {
+    $button = Wait-Ui "subscription button: $Name" {
+        $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) $Name
+        if ($item -and $item.Current.IsEnabled) { $item }
+    }
+    Invoke-Button $button
+}
+
+function Read-SubscriptionStatus([string]$Contains) {
+    Wait-Ui 'redacted subscription status' {
+        $text = Find-Id $window 'SubscriptionImportStatus'
+        if ($text -and !$text.Current.IsOffscreen -and $text.Current.Name.Contains($Contains)) { return $text.Current.Name }
+    }
+}
+
+function Test-InstalledVlessImport {
+    $base = 'vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tls&type=grpc&mode=multi'
+    Open-SubscriptionInput ($base + '&serviceName=fixture-grpc#VLESS-local-fixture')
+    Invoke-SubscriptionButton 'Загрузить серверы'
+    Assert-Feedback 'Подписка сохранена. Подключение ещё не проверено.'
+    $list = Wait-Ui 'one imported server in the actual catalog' {
+        $count = Find-Id $window 'NodeCount'
+        $nodes = Find-Id $window 'Nodes'
+        if ($count -and $count.Current.Name -eq '1' -and $nodes -and $nodes.Current.IsEnabled) { $nodes }
+    }
+    $selectionPattern = $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    if (@($selectionPattern.Current.GetSelection()).Count -ne 0) { throw 'VLESS import selected a node automatically' }
+    $row = $list.FindFirst([System.Windows.Automation.TreeScope]::Children,
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
+    if (!$row) { throw 'Imported server row did not render' }
+    $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+
+    Open-SubscriptionInput ($base + '#REDACTION_SENTINEL')
+    $settings = Wait-Ui 'subscription import options' {
+        Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) 'Параметры импорта'
+    }
+    $expander = $settings.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    if ($expander.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) { $expander.Expand() }
+    Invoke-SubscriptionButton 'Проверить формат'
+    $expected = 'Некорректные или отсутствующие параметры: 1.'
+    $preview = Read-SubscriptionStatus $expected
+    # Change the visible result before performing the import so a stale
+    # preview label cannot satisfy the import assertion.
+    Open-SubscriptionInput ($base.Replace('security=tls','security=none') + '&serviceName=fixture-grpc')
+    Invoke-SubscriptionButton 'Проверить формат'
+    $null = Read-SubscriptionStatus 'Неподдерживаемый режим безопасности: 1.'
+    Open-SubscriptionInput ($base + '#REDACTION_SENTINEL')
+    Invoke-SubscriptionButton 'Загрузить серверы'
+    $diagnostic = Read-SubscriptionStatus $expected
+    if ($preview -cne $diagnostic -or $diagnostic -notlike '*Пригодны: 0. Пропущено: 1.*' -or
+        $diagnostic -match 'REDACTION_SENTINEL|diagnostic-fixture|12345678') { throw 'Installed preview and import diagnostic mismatch' }
+    $picked = @($selectionPattern.Current.GetSelection())
+    $count = Find-Id $window 'NodeCount'
+    $selected = Find-Id $window 'SelectedVpn'
+    if ($picked.Count -ne 1 -or !$picked[0].Equals($row) -or $count.Current.Name -ne '1' -or
+        $selected.Current.Name -notlike 'VLESS-local-fixture*' -or (Test-Path -LiteralPath $marker)) {
+        throw 'Rejected VLESS import changed the installed window selection, catalog, or connection'
+    }
+    Write-Host 'PASS: actual installed WPF controls imported a VLESS gRPC multi profile, kept selection after rejection, and rendered identical redacted preview/import feedback'
+}
+
 try {
     $null = New-Item -ItemType Directory -Path $work
     $null = New-Item -ItemType Directory -Path $driver
@@ -348,6 +423,7 @@ AllowedIPs = 192.0.2.0/24
     }
 
     $mainHandle = $gui.MainWindowHandle
+    Test-InstalledVlessImport
     Import-ThroughDialog $valid
     Assert-Feedback 'Профиль импортирован и выбран. Подключение можно запустить вручную.'
     Assert-Selection 'статус не проверен'

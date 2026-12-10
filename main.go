@@ -359,7 +359,7 @@ func (a *api) subscriptionPreview(w http.ResponseWriter, r *http.Request) {
 		catalogImportError(w, err)
 		return
 	}
-	_, rows, diagnostic := evaluateCatalog(candidates)
+	_, rows, diagnostic := evaluateCatalog(candidates, true)
 	if diagnostic.Reason != "" {
 		writeCatalogDiagnostic(w, diagnostic)
 		return

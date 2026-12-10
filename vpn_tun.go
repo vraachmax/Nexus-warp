@@ -44,6 +44,7 @@ type tunSession struct {
 // All routes and DNS policy are generated here. Provider objects cannot
 // supply listeners or routes. This is ordinary VPN, not a verified kill switch.
 func tunConfig(node map[string]any,controller,secret string,bypassRU bool) ([]byte,error){
+ if usesGRPCMulti(node) {return nil,errUnsupportedCatalogTransport}
  if node["name"]!="Nexus tunnel" || controller=="" || secret==""{return nil,errors.New("invalid tunnel configuration")}
  rules:=[]string{"MATCH,Nexus tunnel"}
  if bypassRU{rules=append([]string{"DOMAIN-SUFFIX,ru,DIRECT"},rules...)}
@@ -284,7 +285,7 @@ func resolveTunNode(ctx context.Context,root,sourceID,nodeID string)(map[string]
  label:=""
  for _,row:=range src.Rows{if row["id"]==nodeID{label=row["label"];break}}
  if label==""{return nil,"",errors.New("Сервер не найден в сохранённой подписке")}
- _,nodes,_,_,e:=loadNodeCatalog(ctx,root,src.Link,src.DeviceID)
+ _,nodes,_,_,e:=loadNodeCatalog(ctx,root,src.Link,src.DeviceID,true)
  if e!=nil{return nil,"",e}
  node:=nodes[nodeID];if node==nil{return nil,"",errors.New("Сервер изменился; обновите подписку и выберите заново")}
  return node,label,nil

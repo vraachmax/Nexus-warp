@@ -46,6 +46,12 @@ public partial class MainWindow
         SetSubscriptionStatus("");
         if (import) SubscriptionEntryPanel.Visibility = Visibility.Collapsed;
         Notice.Text = import ? "Подписка сохранена. Подключение ещё не проверено." : "Каталог восстановлен.";
+        if (import && result.TryGetProperty("diagnostic", out var diagnostic) &&
+            diagnostic.ValueKind == JsonValueKind.Object &&
+            diagnostic.TryGetProperty("skipped", out var skipped) && skipped.ValueKind == JsonValueKind.Number &&
+            skipped.TryGetInt32(out int count) && count > 0 &&
+            FormatSubscriptionDiagnostic(diagnostic) is string details)
+            Notice.Text += " " + details;
     }, () => SetSubscriptionStatus(CatalogControllerFailure), keepCatalogInteractive: true);
 
     private Task RunSubscriptionPreview(Func<Task<JsonElement>> request) => Run(async () =>
@@ -98,8 +104,23 @@ public partial class MainWindow
         };
         int importable = Count(value, "importable", 1000);
         int skipped = Count(value, "skipped", 2000);
-        int transport = Count(value, "unsupportedTransport", 1000);
-        if (format == "" || importable < 0 || skipped < 0 || transport < 0 || transport > skipped) return null;
+        var categories = new (int Count, string Label)[]
+        {
+            (Count(value, "parseSkipped", 2000), "Отброшено при разборе"),
+            (Count(value, "malformedParameters", 1000), "Некорректные или отсутствующие параметры"),
+            (Count(value, "unsupportedSecurity", 1000), "Неподдерживаемый режим безопасности"),
+            (Count(value, "unsupportedTransport", 1000), "Неподдерживаемый транспорт или его параметры"),
+            (Count(value, "otherRejected", 1000), "Другие отклонённые записи")
+        };
+        int total = 0;
+        var descriptions = new List<string>();
+        foreach (var category in categories)
+        {
+            if (category.Count < 0) return null;
+            total += category.Count;
+            if (category.Count > 0) descriptions.Add($"{category.Label}: {category.Count}.");
+        }
+        if (format == "" || importable < 0 || skipped < 0 || total != skipped) return null;
 
         string? reason = Str(value, "reason") switch
         {
@@ -118,7 +139,7 @@ public partial class MainWindow
         if (reason is null) return null;
         string prefix = format is null ? reason : $"{reason} Формат: {format}.";
         return $"{prefix} Пригодны: {importable}. Пропущено: {skipped}." +
-            (transport > 0 ? $" Неподдерживаемый транспорт: {transport}." : "");
+            (descriptions.Count > 0 ? " " + string.Join(" ", descriptions) : "");
     }
 
     private const string CatalogControllerFailure =
