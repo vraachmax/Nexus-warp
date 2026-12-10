@@ -108,6 +108,12 @@ func pipeTunRequest(path, body string) <-chan controllerResponse {
 }
 
 func roundTripTunPipe(path, body string) (controllerResponse, error) {
+	return roundTripControllerTestPipe(path, controllerRequest{
+		Path: "api/vpn-tun", Method: "POST", Body: json.RawMessage(body),
+	})
+}
+
+func roundTripControllerTestPipe(path string, request controllerRequest) (controllerResponse, error) {
 	var reply controllerResponse
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
@@ -129,9 +135,7 @@ func roundTripTunPipe(path, body string) (controllerResponse, error) {
 		}
 		client := os.NewFile(uintptr(h), path)
 		defer client.Close()
-		if err := json.NewEncoder(client).Encode(controllerRequest{
-			Path: "api/vpn-tun", Method: "POST", Body: json.RawMessage(body),
-		}); err != nil {
+		if err := json.NewEncoder(client).Encode(request); err != nil {
 			return reply, err
 		}
 		err = json.NewDecoder(client).Decode(&reply)
