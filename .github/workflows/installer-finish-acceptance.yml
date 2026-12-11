@@ -1,0 +1,56 @@
+name: NEXUS isolated installer Finish acceptance
+on:
+  push:
+    branches: [test/nexus-installer-finish-acceptance]
+    paths:
+      - .github/workflows/installer-finish-acceptance.yml
+      - scripts/tests/native-installer-ui.ps1
+permissions:
+  actions: read
+  contents: read
+jobs:
+  finish-acceptance:
+    if: github.repository == 'vraachmax/Nexus-warp'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: vraachmax/Nexus-warp
+      EXPECTED_ARTIFACT: "16391057047"
+      EXPECTED_RUN: "48517429299"
+      EXPECTED_SHA: c1f27c21b9fe0522168f305515c5832d0d18773c
+      EXPECTED_DIGEST: sha256:9315de3791f8d2cfc3c29c3711f91d36222bf05f2d685fae73d497d56fc3baf9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch and authenticate the exact archived branding candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $info = gh api "repos/$env:GH_REPO/actions/artifacts/$env:EXPECTED_ARTIFACT" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $info.expired -or $info.workflow_run.id -ne [long]$env:EXPECTED_RUN -or
+              $info.workflow_run.head_sha -ne $env:EXPECTED_SHA -or $info.digest -ne $env:EXPECTED_DIGEST -or
+              $info.name -ne 'NEXUS-Native-Windows-x64-preview') { throw 'Archived artifact metadata mismatch' }
+          $archive = Join-Path $env:RUNNER_TEMP 'native-finish-candidate.zip'
+          curl.exe --fail --silent --show-error --location --retry 2 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/vnd.github+json" -o $archive "https://api.github.com/repos/$env:GH_REPO/actions/artifacts/$env:EXPECTED_ARTIFACT/zip"
+          if ($LASTEXITCODE -ne 0 -or ('sha256:' + (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()) -ne $env:EXPECTED_DIGEST) {
+            throw 'Archived artifact digest mismatch'
+          }
+          $dir = Join-Path $env:RUNNER_TEMP 'native-finish-candidate'
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $installer = Join-Path $dir 'NEXUS-Native-Setup-x64.exe'
+          $manifest = @(Get-Content -LiteralPath (Join-Path $dir 'NEXUS-Native-Windows-x64.sha256') | Where-Object { $_ -match '^([a-fA-F0-9]{64})\s+\*?NEXUS-Native-Setup-x64\.exe$' })
+          if ($manifest.Count -ne 1 -or $manifest[0].Substring(0,64) -ne (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash) { throw 'Installer digest mismatch' }
+          "NEXUS_FINISH_INSTALLER=$installer" >> $env:GITHUB_ENV
+          Write-Host "Verified branding candidate $env:EXPECTED_SHA from artifact $env:EXPECTED_ARTIFACT"
+      - name: Run stock installer Finish UI with checked, unchecked, cancel, failure and silent cases
+        shell: powershell
+        env:
+          GH_TOKEN: ''
+        run: .\scripts\tests\native-installer-ui.ps1 -Installer $env:NEXUS_FINISH_INSTALLER
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-Installer-Finish-Acceptance-Screens
+          path: native-installer-screens/*.png
