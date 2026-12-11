@@ -364,7 +364,21 @@ try {
     $failed = Wait-Ui { Get-Control $setup.Window $setup.Id 'Установка прервана' 'Static' } 'installation failure'
     if (Get-Control $setup.Window $setup.Id 'Запустить NEXUS' 'Button') { throw 'Failed install offered desktop launch' }
     Save-Wizard $setup.Window 'failed'
-    Click-Control $setup 'Закрыть*'
+    $dismiss = Wait-Ui {
+        foreach ($label in @('Закрыть*','Отмена')) {
+            $candidate = Get-Control $setup.Window $setup.Id $label 'Button'
+            if ($candidate -and [NexusSetupUi]::IsWindowEnabled($candidate)) { return $candidate }
+        }
+    } 'enabled dismissal on the aborted install page'
+    [NexusSetupUi]::Click($dismiss)
+    $null = Wait-Ui {
+        if ($setup.Process.HasExited) { return $true }
+        $abortConfirm = Find-Dialog $setup 'Вы действительно хотите отменить установку*'
+        if ($abortConfirm) {
+            Click-DialogId $abortConfirm 6
+            return $true
+        }
+    } 'aborted install dismissed'
     Assert-Exit $setup.Process $false
     $setup = $null
     Assert-NoDesktop 'failure'
