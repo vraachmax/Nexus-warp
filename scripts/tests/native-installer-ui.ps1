@@ -26,7 +26,7 @@ public static class NexusSetupUi {
     [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Callback callback, IntPtr param);
     [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
     [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr window);
-    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr window, int id);
+    [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr window);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
     [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
@@ -150,7 +150,7 @@ public static class NexusSetupUi {
 [NexusSetupUi]::SetProcessDPIAware() | Out-Null
 
 $installRoot = Join-Path $env:ProgramFiles 'NEXUS Native'
-$desktop = Join-Path $installRoot 'nativeNEXUS-Desktop.exe'
+$desktop = Join-Path $installRoot (Join-Path 'native' 'NEXUS-Desktop.exe')
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $screens = (New-Item -ItemType Directory -Path 'native-installer-screens' -Force).FullName
 $service = 'NexusNativeController'
@@ -197,11 +197,22 @@ function Find-Dialog($Setup,[string]$Text) {
         return $window
     }
 }
-function Click-DialogId([IntPtr]$Window,[int]$Id) {
-    $button = [NexusSetupUi]::GetDlgItem($Window,$Id)
-    if ($button -eq [IntPtr]::Zero -or [NexusSetupUi]::Pid($button) -ne [NexusSetupUi]::Pid($Window)) {
-        throw 'Installer dialog action missing'
-    }
+function Click-DialogId([IntPtr]$Window,[int]$Id,[switch]$SingleAck) {
+    $owner = [NexusSetupUi]::Pid($Window)
+    if (!$owner -or [NexusSetupUi]::Kind($Window) -ne '#32770') { throw 'Unexpected installer modal' }
+    $button = Wait-Ui {
+        $buttons = @([NexusSetupUi]::Visible($owner,$Window) | Where-Object {
+            [NexusSetupUi]::Kind($_) -eq 'Button' -and [NexusSetupUi]::IsWindowEnabled($_)
+        })
+        $expected = @($buttons | Where-Object { [NexusSetupUi]::GetDlgCtrlID($_) -eq $Id })
+        if ($expected.Count -eq 1) { return $expected[0] }
+        # The localized informational fallback has exactly one acknowledgement.
+        # Never use this for Yes/No, abort, or other multi-action dialogs.
+        if ($SingleAck -and $Id -eq 1 -and $expected.Count -eq 0 -and $buttons.Count -eq 1) {
+            Write-Host ('Single acknowledgement control ID: ' + [NexusSetupUi]::GetDlgCtrlID($buttons[0]))
+            return $buttons[0]
+        }
+    } "installer modal action $Id" 8
     [NexusSetupUi]::Click($button)
 }
 function Save-Wizard([IntPtr]$Window,[string]$Name) {
@@ -299,7 +310,7 @@ function Test-CheckedLaunch($Setup) {
             Find-Dialog $Setup 'Откройте NEXUS через меню*'
         } 'localized Start menu fallback'
         Save-Wizard $fallback 'finish-start-menu-fallback'
-        Click-DialogId $fallback 1
+        Click-DialogId $fallback 1 -SingleAck
         Assert-Exit $Setup.Process $true
         Assert-NoDesktop 'checked Finish without ordinary shell'
         Write-Host 'UNVERIFIED: checked Finish launch under an ordinary user; this runner has no eligible interactive shell. PASS: localized fallback and no elevated launch.'
