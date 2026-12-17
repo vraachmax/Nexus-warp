@@ -4,11 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/url"
 	"strings"
 )
 
 var (
+	errUnsupportedCatalogEncryption   = fmt.Errorf("Параметр encryption: %w", errUnsupportedCatalogSecurity)
 	errUnprotectedCatalogSecurity     = errors.New("Для VLESS требуется TLS или REALITY")
 	errIncompatibleCertificateOptions = errors.New("Несовместимые параметры проверки сертификата")
 )
@@ -18,13 +20,21 @@ func vlessShareSecurity(query url.Values) (mode, pin string, err error) {
 	if len(modes) > 1 {
 		return "", "", errMalformedCatalogParameters
 	}
-	mode = query.Get("security")
-	switch mode {
-	case "", "none":
+	// Normalize only the two known ASCII security tokens. Do not fold keys,
+	// paths, certificates, or peer material. EqualFold alone also accepts ſ.
+	raw := query.Get("security")
+	switch {
+	case raw == "" || raw == "none":
 		return "", "", errUnprotectedCatalogSecurity
-	case "tls", "reality":
+	case len(raw) == len("tls") && strings.EqualFold(raw, "tls"):
+		mode = "tls"
+	case len(raw) == len("reality") && strings.EqualFold(raw, "reality"):
+		mode = "reality"
 	default:
 		return "", "", errUnsupportedCatalogSecurity
+	}
+	if len(query["encryption"]) > 1 {
+		return "", "", errMalformedCatalogParameters
 	}
 
 	// These options have no safe representation in this share-link adapter.

@@ -48,6 +48,9 @@ func catalogNodes(lines []string, allowGRPCMulti bool) (map[string]map[string]an
 				rejected.IncompatibleCertificateOptions++
 			case errors.Is(err, errUnsupportedCatalogSecurity):
 				rejected.UnsupportedSecurity++
+				if errors.Is(err, errUnsupportedCatalogEncryption) {
+					rejected.UnsupportedEncryption++
+				}
 			case errors.Is(err, errUnsupportedCatalogTransport):
 				rejected.UnsupportedTransport++
 			default:

@@ -385,7 +385,7 @@ function Test-VlessConsentBoundary {
 }
 
 function Test-InstalledVlessImport {
-    $base = 'vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tls&type=grpc&mode=multi'
+    $base = 'vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tLs&type=grpc&mode=multi'
     Open-SubscriptionInput ($base + '&serviceName=fixture-grpc&pcs=#VLESS-local-fixture')
     Invoke-SubscriptionButton 'Загрузить серверы'
     Assert-Feedback 'Подписка сохранена. Подключение ещё не проверено.'
@@ -418,7 +418,7 @@ function Test-InstalledVlessImport {
     $preview = Read-SubscriptionStatus $expected
     # Change the visible result before performing the import so a stale
     # preview label cannot satisfy the import assertion.
-    Open-SubscriptionInput ($base.Replace('security=tls','security=none') + '&serviceName=fixture-grpc')
+    Open-SubscriptionInput ($base.Replace('security=tLs','security=none') + '&serviceName=fixture-grpc')
     Invoke-SubscriptionButton 'Проверить формат'
     $null = Read-SubscriptionStatus 'Без защиты TLS или REALITY: 1.'
     Open-SubscriptionInput ($base + '#REDACTION_SENTINEL')
@@ -433,7 +433,7 @@ function Test-InstalledVlessImport {
         $selected.Current.Name -notlike 'VLESS-local-fixture*' -or (Test-Path -LiteralPath $marker)) {
         throw 'Rejected VLESS import changed the installed window selection, catalog, or connection'
     }
-    Open-SubscriptionInput ($base.Replace('security=tls','security=REDACTION_SENTINEL') + '&serviceName=fixture-grpc&pcs=')
+    Open-SubscriptionInput ($base.Replace('security=tLs','security=REDACTION_SENTINEL') + '&serviceName=fixture-grpc&pcs=')
     Invoke-SubscriptionButton 'Проверить формат'
     $null = Read-SubscriptionStatus 'Неподдерживаемый режим безопасности: 1.'
 
@@ -442,7 +442,7 @@ function Test-InstalledVlessImport {
     Open-SubscriptionInput $conflict
     Invoke-SubscriptionButton 'Проверить формат'
     $certificatePreview = Read-SubscriptionStatus $certificateReason
-    Open-SubscriptionInput ($base.Replace('security=tls&','') + '&serviceName=fixture-grpc&pcs=')
+    Open-SubscriptionInput ($base.Replace('security=tLs&','') + '&serviceName=fixture-grpc&pcs=')
     Invoke-SubscriptionButton 'Проверить формат'
     $null = Read-SubscriptionStatus 'Без защиты TLS или REALITY: 1.'
     Open-SubscriptionInput $conflict
@@ -454,7 +454,7 @@ function Test-InstalledVlessImport {
         throw 'Certificate rejection changed the catalogue or exposed input'
     }
 
-    $reality = $base.Replace('security=tls','security=reality') +
+    $reality = $base.Replace('security=tLs','security=REALITY') +
         '&serviceName=fixture-grpc&sni=diagnostic-fixture.invalid&pbk=hSDwCYkwp1R0i33ctD73Wg2_Og0mOBr066SpjqqbTmo&sid=0123&pcs=#REALITY-local-fixture'
     Open-SubscriptionInput $reality
     Invoke-SubscriptionButton 'Загрузить серверы'
@@ -464,6 +464,23 @@ function Test-InstalledVlessImport {
     }
     if ((Find-Id $window 'SelectedVpn').Current.Name -notlike 'VLESS-local-fixture*' -or (Test-Path -LiteralPath $marker)) {
         throw 'REALITY import changed the existing selection or connected'
+    }
+    $upper = $base.Replace('security=tLs','security=TLS') +
+        '&serviceName=fixture-other&pcs=#UPPER-local-fixture'
+    Open-SubscriptionInput $upper
+    Invoke-SubscriptionButton 'Загрузить серверы'
+    $null = Wait-Ui 'three secure VLESS nodes imported without activation' {
+        $count = Find-Id $window 'NodeCount'
+        if ($count -and $count.Current.Name -eq '3') { $count }
+    }
+
+    $invalidEncryption = $upper.Replace('#UPPER-local-fixture','&encryption=REDACTION_SENTINEL#REDACTION_SENTINEL')
+    Open-SubscriptionInput $invalidEncryption
+    Invoke-SubscriptionButton 'Загрузить серверы'
+    $encryptionNotice = Read-SubscriptionStatus 'Неподдерживаемое шифрование VLESS (encryption): 1.'
+    if ($encryptionNotice -match 'REDACTION_SENTINEL|diagnostic-fixture|12345678' -or
+        (Find-Id $window 'NodeCount').Current.Name -ne '3') {
+        throw 'Encryption rejection changed the catalogue or exposed input'
     }
     Write-Host 'PASS: installed WPF accepted single empty pcs for TLS and REALITY; security and certificate diagnostics matched without changing the saved selection'
     Write-Host 'PASS: actual installed WPF controls imported a VLESS gRPC multi profile, kept selection after rejection, and rendered identical redacted preview/import feedback'
@@ -517,6 +534,18 @@ AllowedIPs = 192.0.2.0/24
     # The service and persisted catalogue survive this normal window restart.
     if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(10000)) { throw 'VLESS fixture window did not close normally' }
     Open-InstalledHub
+    $null = Wait-Ui 'all three installed catalogue rows after application relaunch' {
+        $count = Find-Id $window 'NodeCount'
+        $nodes = Find-Id $window 'Nodes'
+        if (!$count -or $count.Current.Name -ne '3' -or !$nodes -or !$nodes.Current.IsEnabled) { return }
+        $items = $nodes.FindAll([System.Windows.Automation.TreeScope]::Children,
+            [System.Windows.Automation.PropertyCondition]::new(
+             [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
+        $names = @($items | ForEach-Object { $_.Current.Name }) -join ';'
+        if ($items.Count -eq 3 -and $names -match 'VLESS-local-fixture' -and
+            $names -match 'REALITY-local-fixture' -and $names -match 'UPPER-local-fixture') { $count }
+    }
+    Write-Host 'PASS: installed WPF shows all three mixed-case VLESS profiles after close and relaunch'
     Import-ThroughDialog $valid
     Assert-Feedback 'Профиль импортирован и выбран. Подключение можно запустить вручную.'
     Assert-Selection 'статус не проверен'

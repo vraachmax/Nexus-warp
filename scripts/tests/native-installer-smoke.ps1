@@ -70,9 +70,9 @@ if ($VerifyVpnHub) {
         }
         Write-Host 'PASS: real Named Pipe reports idle after declining, with no Xray process or TUN'
         $savedVpc = Invoke-Controller 'api/vpn-catalog' 'POST' @{action='list'}
-        if ($savedVpc.status -ne 200 -or @($savedVpc.body.nodes).Count -ne 2 -or
-            @($savedVpc.body.sources).Count -ne 2) { throw 'Expected both accepted secure VLESS nodes in DPAPI' }
-        foreach ($label in @('VLESS-local-fixture', 'REALITY-local-fixture')) {
+        if ($savedVpc.status -ne 200 -or @($savedVpc.body.nodes).Count -ne 3 -or
+            @($savedVpc.body.sources).Count -ne 3) { throw 'Expected all three accepted secure VLESS nodes in DPAPI' }
+        foreach ($label in @('VLESS-local-fixture', 'REALITY-local-fixture', 'UPPER-local-fixture')) {
             $saved = @($savedVpc.body.nodes | Where-Object { $_.label -like "$label*" })
             if ($saved.Count -ne 1 -or $saved[0].engine -ne 'xray' -or $saved[0].protocol -ne 'vless') {
                 throw 'Expected distinct saved secure profile with Xray selected'
@@ -89,7 +89,7 @@ if ($VerifyVpnHub) {
         if ($tun.status -ne 200 -or $tun.body.active -ne $false -or $tun.body.adapter -ne $false) {
             throw 'Secure import unexpectedly activated TUN'
         }
-        Write-Host 'PASS: real Named Pipe resolved both saved secure profiles and bundled Xray accepted TLS and REALITY offline; no TUN activated'
+        Write-Host 'PASS: real Named Pipe resolved all three saved secure profiles and bundled Xray accepted TLS and REALITY offline; no TUN activated'
         $redacted = Invoke-Controller 'api/subscription-preview' 'POST' @{
             link='vless://12345678-1234-1234-1234-123456789abc@diagnostic-fixture.invalid:443?security=tls&type=grpc&mode=multi#REDACTION_SENTINEL'
             consent=$true
@@ -134,7 +134,7 @@ if ($VerifyVpnHub) {
         }
         Write-Host 'PASS: installed WPF rendered the combined parse, parameter, security and transport diagnostic fixture'
         @{
-            importable=2; engine='xray'; validatedSecureModes=@('tls','reality'); offlineConfigValid=$true
+            importable=3; relaunchVerified=$true; engine='xray'; validatedSecureModes=@('tls','reality'); offlineConfigValid=$true
             mihomoFallbackRejected=$true; active=$false; previousCatalogPreserved=$true
             rejection=$redacted.body.diagnostic; securityRejections=$securityEvidence
             ordinaryConnect=@{

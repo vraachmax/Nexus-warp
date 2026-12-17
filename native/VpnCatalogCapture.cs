@@ -124,6 +124,22 @@ public partial class MainWindow
             ReferenceEquals(Nodes.SelectedItem, selected), "shared redacted preview and import diagnostic");
         Capture("vpn-subscription-diagnostic");
 
+        var mixed = JsonSerializer.SerializeToElement(new
+        {
+            format = "share-links", reason = "no-valid-servers", importable = 0, skipped = 3,
+            parseSkipped = 0, malformedParameters = 0, unprotectedSecurity = 0, unsupportedSecurity = 3,
+            unsupportedEncryption = 2, incompatibleCertificateOptions = 0, unsupportedTransport = 0,
+            otherRejected = 0, raw = "RAW_PRIVATE_PAYLOAD"
+        });
+        await RunVpnCatalogLoad(true, () => Task.FromException<JsonElement>(
+            new ControllerRequestException("RAW_PRIVATE_PAYLOAD", "catalog-content", mixed)));
+        Assert(subscriptionStatus.IsVisible &&
+            subscriptionStatus.Text.Contains("Пригодны: 0. Пропущено: 3.", StringComparison.Ordinal) &&
+            subscriptionStatus.Text.Contains("Неподдерживаемый режим безопасности: 1.", StringComparison.Ordinal) &&
+            subscriptionStatus.Text.Contains("Неподдерживаемое шифрование VLESS (encryption): 2.", StringComparison.Ordinal) &&
+            !subscriptionStatus.Text.Contains("RAW_PRIVATE_PAYLOAD", StringComparison.Ordinal) &&
+            ReferenceEquals(Nodes.SelectedItem, selected), "redacted encryption count is a security subset");
+
         await RunSubscriptionPreview(() => Task.FromResult(JsonSerializer.SerializeToElement(new
         {
             diagnostic = new { format = "structured-json", importable = 1, skipped = 2, parseSkipped = 2,

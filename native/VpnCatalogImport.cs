@@ -104,12 +104,18 @@ public partial class MainWindow
         };
         int importable = Count(value, "importable", 1000);
         int skipped = Count(value, "skipped", 2000);
+        // New controllers report encryption as a subset, not an extra skipped row.
+        int security = Count(value, "unsupportedSecurity", 1000);
+        int encryption = value.TryGetProperty("unsupportedEncryption", out _)
+            ? Count(value, "unsupportedEncryption", security) : 0;
+        if (security < 0 || encryption < 0) return null;
         var categories = new (int Count, string Label)[]
         {
             (Count(value, "parseSkipped", 2000), "Отброшено при разборе"),
             (Count(value, "malformedParameters", 1000), "Некорректные или отсутствующие параметры"),
             (Count(value, "unprotectedSecurity", 1000), "Без защиты TLS или REALITY"),
-            (Count(value, "unsupportedSecurity", 1000), "Неподдерживаемый режим безопасности"),
+            (security - encryption, "Неподдерживаемый режим безопасности"),
+            (encryption, "Неподдерживаемое шифрование VLESS (encryption)"),
             (Count(value, "incompatibleCertificateOptions", 1000), "Несовместимые параметры проверки сертификата"),
             (Count(value, "unsupportedTransport", 1000), "Неподдерживаемый транспорт или его параметры"),
             (Count(value, "otherRejected", 1000), "Другие отклонённые записи")

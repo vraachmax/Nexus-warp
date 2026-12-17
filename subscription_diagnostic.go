@@ -8,6 +8,8 @@ import (
 )
 
 type catalogRejections struct {
+	// Subset of UnsupportedSecurity for older clients. Never add to total().
+	UnsupportedEncryption          int `json:"unsupportedEncryption,omitempty"`
 	ParseSkipped                   int `json:"parseSkipped"`
 	MalformedParameters            int `json:"malformedParameters"`
 	UnprotectedSecurity            int `json:"unprotectedSecurity"`

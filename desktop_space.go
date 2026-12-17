@@ -73,6 +73,8 @@ func desktopNode(line string) (map[string]any, error) {
 	if u.Scheme == "vless" {
 		security, pin, e = vlessShareSecurity(q)
 		if e != nil { return nil, e }
+		// Downstream gRPC validation must see the same canonical REALITY mode.
+		q.Set("security", security)
 	} else if security != "tls" && security != "" {
 		return nil, errUnsupportedCatalogSecurity
 	}
@@ -100,13 +102,13 @@ func desktopNode(line string) (map[string]any, error) {
 			default: return nil, errUnsupportedCatalogTransport
 			}
 		}
-		if q.Get("encryption")!="" && q.Get("encryption")!="none" { return nil, errUnsupportedCatalogSecurity }
+		if u.Scheme == "trojan" && q.Get("encryption")!="" && q.Get("encryption")!="none" { return nil, errUnsupportedCatalogSecurity }
 		if transport=="httpupgrade" && q.Get("mode")!="" { return nil, errUnsupportedCatalogTransport }
 	}
 	if transport=="xhttp" && u.Scheme!="vless" { return nil, errUnsupportedCatalogTransport }
 	if u.Scheme == "vless" && q.Has("encryption") && q.Get("encryption") != "none" {
 		if q.Get("encryption") == "" { return nil, errMalformedCatalogParameters }
-		return nil, errUnsupportedCatalogSecurity
+		return nil, errUnsupportedCatalogEncryption
 	}
 	n := map[string]any{"name": "Nexus tunnel", "type": u.Scheme, "server": u.Hostname(), "port": port, "network": transport, "tls": true, "skip-cert-verify": false}
 	if udp:=q.Get("udp");udp!=""{
