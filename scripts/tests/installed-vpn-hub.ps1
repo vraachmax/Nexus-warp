@@ -474,6 +474,7 @@ function Test-InstalledVlessImport {
         if ($count -and $count.Current.Name -eq '3') { $count }
     }
 
+    Write-Host 'PASS: installed import displayed three mixed-case VLESS profiles'
     $invalidEncryption = $upper.Replace('#UPPER-local-fixture','&encryption=REDACTION_SENTINEL#REDACTION_SENTINEL')
     Open-SubscriptionInput $invalidEncryption
     Invoke-SubscriptionButton 'Загрузить серверы'
@@ -482,6 +483,7 @@ function Test-InstalledVlessImport {
         (Find-Id $window 'NodeCount').Current.Name -ne '3') {
         throw 'Encryption rejection changed the catalogue or exposed input'
     }
+    Write-Host 'PASS: installed invalid encryption diagnosis redacted input and preserved three profiles'
     Write-Host 'PASS: installed WPF accepted single empty pcs for TLS and REALITY; security and certificate diagnostics matched without changing the saved selection'
     Write-Host 'PASS: actual installed WPF controls imported a VLESS gRPC multi profile, kept selection after rejection, and rendered identical redacted preview/import feedback'
 }
@@ -534,18 +536,32 @@ AllowedIPs = 192.0.2.0/24
     # The service and persisted catalogue survive this normal window restart.
     if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(10000)) { throw 'VLESS fixture window did not close normally' }
     Open-InstalledHub
-    $null = Wait-Ui 'all three installed catalogue rows after application relaunch' {
+    # A new WPF process intentionally has no privileged broker session.
+    # Reauthorize explicitly, just as a user would; never trigger a startup UAC prompt.
+    $auth = Wait-Ui 'explicit authorization in relaunched window' {
+        $element = Find-Id $window 'AuthorizeButton'
+        if ($element -and $element.Current.IsEnabled) { $element }
+    }
+    Invoke-Button $auth
+    $null = Wait-Ui 'all three installed catalogue rows after relaunch and explicit authorization' {
         $count = Find-Id $window 'NodeCount'
         $nodes = Find-Id $window 'Nodes'
         if (!$count -or $count.Current.Name -ne '3' -or !$nodes -or !$nodes.Current.IsEnabled) { return }
         $items = $nodes.FindAll([System.Windows.Automation.TreeScope]::Children,
             [System.Windows.Automation.PropertyCondition]::new(
              [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
-        $names = @($items | ForEach-Object { $_.Current.Name }) -join ';'
-        if ($items.Count -eq 3 -and $names -match 'VLESS-local-fixture' -and
-            $names -match 'REALITY-local-fixture' -and $names -match 'UPPER-local-fixture') { $count }
+        if ($items.Count -ne 3) { return }
+        $wanted = @('VLESS-local-fixture','REALITY-local-fixture','UPPER-local-fixture')
+        foreach ($label in $wanted) {
+            $matching = @($items | Where-Object {
+                $text = Find-Ui $_ ([System.Windows.Automation.AutomationElement]::NameProperty) ($label + ' · diagnostic-fixture.invalid:443')
+                $_.Current.Name -like ("*" + $label + "*") -or $null -ne $text
+            })
+            if ($matching.Count -ne 1) { return }
+        }
+        $count
     }
-    Write-Host 'PASS: installed WPF shows all three mixed-case VLESS profiles after close and relaunch'
+    Write-Host 'PASS: installed WPF shows all three mixed-case VLESS profiles after close, relaunch and explicit authorization'
     Import-ThroughDialog $valid
     Assert-Feedback 'Профиль импортирован и выбран. Подключение можно запустить вручную.'
     Assert-Selection 'статус не проверен'
