@@ -1,0 +1,161 @@
+name: NEXUS installed UI private traffic
+on:
+  push:
+    branches: [test/nexus-installed-traffic-20261220]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Verify frozen native design
+        shell: pwsh
+        run: python scripts/tests/check-native-design.py
+      - name: Compile native WPF client
+        run: dotnet build native/Nexus.Desktop.csproj -c Release
+      - name: Test ordinary VPN UI state and safe retry
+        run: dotnet run --project scripts/tests/native-vpn-state/NativeVpnState.csproj -c Release
+      - name: Build guest App Manager and exercise the WPF catalog fixture
+        shell: powershell
+        run: .\scripts\build-guest-apps.ps1 -Verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-guest-apps
+          path: WorkspaceApps.exe
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: NEXUS-Guest-Apps-WPF-Fixture
+          path: guest-apps-fixture.png
+          retention-days: 1
+          if-no-files-found: warn
+      - name: Test Windows credential storage and controller
+        run: go test -v . ./internal/vpnhub ./internal/nexuscrypt
+      - name: Build and test independent persistent WFP fixture
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (!$vs) { throw 'MSVC not found' }
+          $vc = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
+          $out = Join-Path $env:RUNNER_TEMP 'nexus-wfp-fixture.exe'
+          $command = 'call "' + $vc + '" >nul && cl /nologo /EHsc /W4 /std:c++17 /Fe:"' + $out + '" scripts\\tests\\wfp-persistence.cpp fwpuclnt.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw 'WFP fixture compile failed' }
+          python scripts/tests/wfp-persistence.py $out
+          if ($LASTEXITCODE -ne 0) { throw 'WFP fixture failed' }
+          $out = Join-Path $env:RUNNER_TEMP 'nexus-wfp-policy.exe'
+          $command = 'call "' + $vc + '" >nul && cl /nologo /EHsc /W4 /std:c++17 /Fe:"' + $out + '" native\\wfp-guard\\policy.cpp fwpuclnt.lib ws2_32.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw 'WFP policy compile failed' }
+          python scripts/tests/wfp-policy.py $out
+          if ($LASTEXITCODE -ne 0) { throw 'WFP exact exception fixture failed' }
+          $command = 'call "' + $vc + '" >nul && cl /nologo /EHsc /MT /W4 /std:c++17 /DNEXUS_GUARD /Fe:NexusWfpGuard.exe native\wfp-guard\policy.cpp fwpuclnt.lib ws2_32.lib iphlpapi.lib'
+          cmd.exe /d /s /c $command
+          if ($LASTEXITCODE -ne 0) { throw 'WFP service helper compile failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-wfp-guard
+          path: NexusWfpGuard.exe
+          retention-days: 1
+          if-no-files-found: error
+  package:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-wfp-guard
+          path: guard-build
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-guest-apps
+      - name: Build verified guest ISO, portable ZIP and installer
+        run: |
+          python -m pip install pycdlib==1.15.0
+          sudo apt-get update -qq
+          sudo apt-get install -y nsis
+          bash scripts/build-desktop-installer.sh
+          bash scripts/build-native-installer.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-private-traffic-package
+          path: |
+            release/NEXUS-Native-Windows-x64.zip
+            release/NEXUS-Native-Setup-x64.exe
+            release/NEXUS-Native-Windows-x64.sha256
+          retention-days: 1
+          if-no-files-found: error
+  installed-private-ui-traffic:
+    needs: [package]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-private-traffic-package
+          path: native-artifact
+      - name: Verify installed UI and real TUN against the isolated TLS origin
+        shell: pwsh
+        run: |
+          $stage = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/nexus-private-vless"
+          $archive = '.\native-artifact\NEXUS-Native-Windows-x64.zip'
+          $manifest = Get-Content '.\native-artifact\NEXUS-Native-Windows-x64.sha256'
+          $actual = (Get-FileHash $archive).Hash.ToLowerInvariant()
+          if ($manifest -cnotcontains "$actual  NEXUS-Native-Windows-x64.zip") { throw 'Packaged ZIP hash mismatch' }
+          $installer = (Resolve-Path '.\native-artifact\NEXUS-Native-Setup-x64.exe').Path
+          $installerHash = (Get-FileHash $installer).Hash.ToLowerInvariant()
+          if ($manifest -cnotcontains "$installerHash  NEXUS-Native-Setup-x64.exe") { throw 'Packaged installer hash mismatch' }
+          $env:NEXUS_UI_TEST_INSTALLER = $installer
+          $env:NEXUS_UI_TEST_STAGE = $stage.FullName
+          Expand-Archive $archive -DestinationPath $stage.FullName
+          python scripts/tests/private-vless-overlay.py $stage.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Private test overlay generation failed' }
+          python scripts/tests/private-vless-overlay.py $stage.FullName --installed
+          if ($LASTEXITCODE -ne 0) { throw 'Installed controller overlay generation failed' }
+          $bin = Join-Path $stage.FullName 'native'
+          $exe = Join-Path $bin 'private-vless.test.exe'
+          $core = (Get-FileHash "$bin/xray.exe").Hash.ToLowerInvariant()
+          $dll = (Get-FileHash "$bin/wintun.dll").Hash.ToLowerInvariant()
+          $overlay = Join-Path $stage.FullName 'overlay.json'
+          go test -c -tags nexus_private_probe -overlay $overlay -ldflags "-X nexus-connect.xrayCoreHash=$core -X nexus-connect.xrayWintunHash=$dll" -o $exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Private controller test build failed' }
+          & $exe '-test.v' '-test.run=^TestInstalledPrivateVLESSRoundTrip$' '-test.timeout=260s' |
+            Tee-Object -FilePath 'vless-installed-private-traffic.txt'
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows UI traffic verification failed' }
+          $evidence = Get-Content -Raw 'vless-installed-private-traffic.txt'
+          foreach ($marker in @('installed UI imported mixed-case pinned TLS VLESS and stayed idle','real TUN exchanged one unique HTTPS challenge','clicking installed UI disconnect restored baseline routes and DNS before uninstall')) {
+            if (!$evidence.Contains($marker)) { throw "Required traffic evidence missing: $marker" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Nexus-installed-private-Windows-traffic-log
+          path: vless-installed-private-traffic.txt
+          retention-days: 7
+          if-no-files-found: warn
