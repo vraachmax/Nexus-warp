@@ -118,9 +118,19 @@ func TestInstalledPrivateVLESSRoundTrip(t *testing.T) {
 	if err := build.Run(); err != nil { t.Fatalf("fixture controller build: %v", err) }
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
-	ui := exec.CommandContext(ctx, "powershell.exe", "-NoProfile", "-NonInteractive",
+	winDir := os.Getenv("SystemRoot")
+	if winDir == "" { t.Fatal("cannot find the Windows PowerShell runtime") }
+	powershell := filepath.Join(winDir, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+	ui := exec.CommandContext(ctx, powershell, "-NoProfile", "-NonInteractive",
 		"-File", "scripts/tests/installed-private-vless.ps1", "-Installer", installer, "-FixtureController", controller)
-	ui.Env = append(os.Environ(), "NEXUS_UI_FIXTURE_LINK="+link, "NEXUS_UI_FIXTURE_STATE="+root)
+	// GitHub's pwsh host exports a PowerShell 7 module path, which the
+	// required Windows PowerShell 5.1 UIAutomation process must not inherit.
+	for _, env := range os.Environ() {
+		if !strings.HasPrefix(strings.ToLower(env), "psmodulepath=") {
+			ui.Env = append(ui.Env, env)
+		}
+	}
+	ui.Env = append(ui.Env, "NEXUS_UI_FIXTURE_LINK="+link, "NEXUS_UI_FIXTURE_STATE="+root)
 	ui.Stdout, ui.Stderr = os.Stdout, os.Stderr
 	if err := ui.Start(); err != nil { t.Fatal("could not launch installed UI fixture:", err) }
 	result := make(chan error, 1)
