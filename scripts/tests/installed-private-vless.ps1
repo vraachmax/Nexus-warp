@@ -3,6 +3,15 @@ param(
     [Parameter(Mandatory=$true)][string]$FixtureController
 )
 $ErrorActionPreference = 'Stop'
+function Get-Sha256([string]$Path) {
+    $stream = [System.IO.File]::OpenRead($Path)
+    try {
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '')
+        } finally { $sha.Dispose() }
+    } finally { $stream.Dispose() }
+}
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or
     -not $env:NEXUS_UI_FIXTURE_STATE -or -not $env:NEXUS_UI_TEST_STAGE) {
     throw 'UI traffic fixture requires a disposable GitHub-hosted Windows runner'
@@ -24,7 +33,7 @@ try {
     foreach ($name in @('NEXUS-Desktop.exe', 'xray.exe', 'wintun.dll')) {
         $fromPackage = Join-Path $env:NEXUS_UI_TEST_STAGE ('native\' + $name)
         $onDisk = Join-Path $native $name
-        if ((Get-FileHash -LiteralPath $fromPackage).Hash -cne (Get-FileHash -LiteralPath $onDisk).Hash) {
+        if ((Get-Sha256 $fromPackage) -cne (Get-Sha256 $onDisk)) {
             throw "Installed binary mismatch: $name"
         }
     }
