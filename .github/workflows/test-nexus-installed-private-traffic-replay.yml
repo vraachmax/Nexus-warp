@@ -1,0 +1,63 @@
+name: NEXUS installed UI private traffic replay
+on:
+  push:
+    branches: [test/nexus-installed-traffic-replay-20261220]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installed-private-ui-traffic:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: nexus-private-traffic-package
+          path: native-artifact
+          run-id: 50646433167
+          github-token: ${{ github.token }}
+      - name: Verify installed UI and real TUN against the isolated TLS origin
+        shell: pwsh
+        run: |
+          $stage = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/nexus-private-vless"
+          $archive = '.\native-artifact\NEXUS-Native-Windows-x64.zip'
+          $manifest = Get-Content '.\native-artifact\NEXUS-Native-Windows-x64.sha256'
+          $actual = (Get-FileHash $archive).Hash.ToLowerInvariant()
+          if ($manifest -cnotcontains "$actual  NEXUS-Native-Windows-x64.zip") { throw 'Packaged ZIP hash mismatch' }
+          $installer = (Resolve-Path '.\native-artifact\NEXUS-Native-Setup-x64.exe').Path
+          $installerHash = (Get-FileHash $installer).Hash.ToLowerInvariant()
+          if ($manifest -cnotcontains "$installerHash  NEXUS-Native-Setup-x64.exe") { throw 'Packaged installer hash mismatch' }
+          $env:NEXUS_UI_TEST_INSTALLER = $installer
+          $env:NEXUS_UI_TEST_STAGE = $stage.FullName
+          Expand-Archive $archive -DestinationPath $stage.FullName
+          python scripts/tests/private-vless-overlay.py $stage.FullName
+          if ($LASTEXITCODE -ne 0) { throw 'Private test overlay generation failed' }
+          python scripts/tests/private-vless-overlay.py $stage.FullName --installed
+          if ($LASTEXITCODE -ne 0) { throw 'Installed controller overlay generation failed' }
+          $bin = Join-Path $stage.FullName 'native'
+          $exe = Join-Path $bin 'private-vless.test.exe'
+          $core = (Get-FileHash "$bin/xray.exe").Hash.ToLowerInvariant()
+          $dll = (Get-FileHash "$bin/wintun.dll").Hash.ToLowerInvariant()
+          $overlay = Join-Path $stage.FullName 'overlay.json'
+          go test -c -tags nexus_private_probe -overlay $overlay -ldflags "-X nexus-connect.xrayCoreHash=$core -X nexus-connect.xrayWintunHash=$dll" -o $exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Private controller test build failed' }
+          & $exe '-test.v' '-test.run=^TestInstalledPrivateVLESSRoundTrip$' '-test.timeout=260s' |
+            Tee-Object -FilePath 'vless-installed-private-traffic.txt'
+          if ($LASTEXITCODE -ne 0) { throw 'Installed Windows UI traffic verification failed' }
+          $evidence = Get-Content -Raw 'vless-installed-private-traffic.txt'
+          foreach ($marker in @('installed UI imported mixed-case pinned TLS VLESS and stayed idle','real TUN exchanged one unique HTTPS challenge','clicking installed UI disconnect restored baseline routes and DNS before uninstall')) {
+            if (!$evidence.Contains($marker)) { throw "Required traffic evidence missing: $marker" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Nexus-installed-private-Windows-traffic-log
+          path: vless-installed-private-traffic.txt
+          retention-days: 7
+          if-no-files-found: warn
