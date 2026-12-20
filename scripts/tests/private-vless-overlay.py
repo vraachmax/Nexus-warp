@@ -5,6 +5,10 @@ import sys
 
 repo = Path(__file__).resolve().parents[2]
 stage = Path(sys.argv[1]).resolve(strict=True)
+installed = len(sys.argv) == 3 and sys.argv[2] == "--installed"
+if len(sys.argv) != (3 if installed else 2):
+    raise SystemExit("invalid overlay arguments")
+prefix = "installed-" if installed else ""
 ipv4, ipv6 = "198.18.253.17", "fd23:4e58:53::17"
 replacements = {
     "vpn_tun.go": [
@@ -32,8 +36,10 @@ for name, changes in replacements.items():
     for before, after in changes:
         if contents.count(before) != 1:
             raise SystemExit(f"private fixture no longer matches controller source: {name}")
+        if installed:
+            after = after.replace("privateVLESSHealth", "installedFixtureHealth").replace("privateVLESSProbeTLS", "installedFixtureTLS")
         contents = contents.replace(before, after)
-    destination = stage / name
+    destination = stage / (prefix + name)
     destination.write_text(contents, encoding="utf-8")
     overlay[str(source)] = str(destination)
-(stage / "overlay.json").write_text(json.dumps({"Replace": overlay}), encoding="utf-8")
+(stage / (prefix + "overlay.json")).write_text(json.dumps({"Replace": overlay}), encoding="utf-8")
