@@ -67,16 +67,20 @@ public static class VpnHubDialogs {
     }
 
     public static bool DeclineVpnConsent(IntPtr main, IntPtr dialog, uint pid) {
+        return RespondToVpnConsent(main, dialog, pid, false);
+    }
+
+    public static bool RespondToVpnConsent(IntPtr main, IntPtr dialog, uint pid, bool approve) {
         foreach (var window in Inspect(main, pid)) {
             if (window.Handle != dialog || !window.Visible || !window.Dialog ||
                 (!window.Owned && !window.OnAppThread)) continue;
-            // System message-box IDs: require both buttons, invoke only IDNO.
+            // System message-box IDs: require both genuine consent buttons.
             IntPtr yes = GetDlgItem(dialog, 6);
             IntPtr no = GetDlgItem(dialog, 7);
             if (!IsControl(yes, pid, "Button") || !IsControl(no, pid, "Button")) return false;
             UIntPtr result;
-            if (ClickButton(no, 0x00F5, IntPtr.Zero, IntPtr.Zero, 0x0002, 3000, out result) == IntPtr.Zero)
-                throw new InvalidOperationException("Native No control did not respond");
+            if (ClickButton(approve ? yes : no, 0x00F5, IntPtr.Zero, IntPtr.Zero, 0x0002, 3000, out result) == IntPtr.Zero)
+                throw new InvalidOperationException("Native consent control did not respond");
             return true;
         }
         throw new InvalidOperationException("VPN consent dialog association changed");
@@ -486,6 +490,234 @@ function Test-InstalledVlessImport {
     Write-Host 'PASS: installed invalid encryption diagnosis redacted input and preserved three profiles'
     Write-Host 'PASS: installed WPF accepted single empty pcs for TLS and REALITY; security and certificate diagnostics matched without changing the saved selection'
     Write-Host 'PASS: actual installed WPF controls imported a VLESS gRPC multi profile, kept selection after rejection, and rendered identical redacted preview/import feedback'
+}
+
+
+function Wait-FixtureSignal([string]$Name) {
+    $null = Wait-Ui "fixture signal $Name" {
+        Test-Path -LiteralPath (Join-Path $env:NEXUS_UI_FIXTURE_STATE $Name)
+    }
+}
+function Send-FixtureSignal([string]$Name) {
+    $null = New-Item -ItemType File -Path (Join-Path $env:NEXUS_UI_FIXTURE_STATE $Name)
+}
+function Test-PrivateInstalledTrafficUi {
+    $link = $env:NEXUS_UI_FIXTURE_LINK
+    if ($link -cnotmatch '^vless://[0-9a-f-]{36}@127\.0\.0\.1:[1-9][0-9]{0,4}\?security=tLs&pcs=[a-f0-9]{64}#private-fixture
+    $null = New-Item -ItemType Directory -Path $driver
+    $ownedDriver = $true
+    # This surrogate records and reports one synthetic profile.
+    # It never invokes a process, creates a service, or changes network settings.
+    Add-Type -Language CSharp -OutputAssembly (Join-Path $driver 'wireguard.exe') -OutputType ConsoleApplication -TypeDefinition @'
+using System;
+using System.IO;
+public static class WireGuardFixture {
+    public static int Main(string[] args) {
+        string root = AppDomain.CurrentDomain.BaseDirectory;
+        string marker = Path.Combine(root, "connect.log");
+        string program = Path.GetFileName(Environment.GetCommandLineArgs()[0]);
+        if (String.Equals(program, "wireguard.exe", StringComparison.OrdinalIgnoreCase)) {
+            if (args.Length != 2 || args[0] != "/installtunnelservice" || Path.GetFileName(args[1]) != "ui-profile.conf") return 2;
+            File.AppendAllText(marker, "ui-profile" + Environment.NewLine);
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "show" && args[1] == "interfaces") {
+            if (File.Exists(marker)) Console.WriteLine("ui-profile");
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "show" && args[1] == "ui-profile" && args[2] == "latest-handshakes") return 0;
+        return 2;
+    }
+}
+'@
+    Copy-Item -LiteralPath (Join-Path $driver 'wireguard.exe') -Destination (Join-Path $driver 'wg.exe')
+    $valid = Join-Path $work "$selection.conf"
+    $invalid = Join-Path $work 'rejected.conf'
+    $key = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8='
+    @"
+[Interface]
+PrivateKey = $key
+Address = 10.77.0.2/32
+[Peer]
+PublicKey = $key
+Endpoint = 192.0.2.1:51820
+AllowedIPs = 192.0.2.0/24
+"@ | Set-Content -LiteralPath $valid -Encoding ascii
+    Set-Content -LiteralPath $invalid -Encoding ascii -Value 'https://synthetic.invalid/private'
+    Open-InstalledHub
+    Test-InstalledVlessImport
+    # Keep the existing WireGuard scenario independent of the VLESS selection.
+    # The service and persisted catalogue survive this normal window restart.
+    if (!$gui.CloseMainWindow() -or !$gui.WaitForExit(10000)) { throw 'VLESS fixture window did not close normally' }
+    Open-InstalledHub
+    # A new WPF process intentionally has no privileged broker session.
+    # Reauthorize explicitly, just as a user would; never trigger a startup UAC prompt.
+    $auth = Wait-Ui 'explicit authorization in relaunched window' {
+        $element = Find-Id $window 'AuthorizeButton'
+        if ($element -and $element.Current.IsEnabled) { $element }
+    }
+    Invoke-Button $auth
+    $null = Wait-Ui 'all three installed catalogue rows after relaunch and explicit authorization' {
+        $count = Find-Id $window 'NodeCount'
+        $nodes = Find-Id $window 'Nodes'
+        if (!$count -or $count.Current.Name -ne '3' -or !$nodes -or !$nodes.Current.IsEnabled) { return }
+        $items = $nodes.FindAll([System.Windows.Automation.TreeScope]::Children,
+            [System.Windows.Automation.PropertyCondition]::new(
+             [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
+        if ($items.Count -ne 3) { return }
+        $wanted = @('VLESS-local-fixture','REALITY-local-fixture','UPPER-local-fixture')
+        foreach ($label in $wanted) {
+            $matching = @($items | Where-Object {
+                $text = Find-Ui $_ ([System.Windows.Automation.AutomationElement]::NameProperty) ($label + ' · diagnostic-fixture.invalid:443')
+                $_.Current.Name -like ("*" + $label + "*") -or $null -ne $text
+            })
+            if ($matching.Count -ne 1) { return }
+        }
+        $count
+    }
+    Write-Host 'PASS: installed WPF shows all three mixed-case VLESS profiles after close, relaunch and explicit authorization'
+    Import-ThroughDialog $valid
+    Assert-Feedback 'Профиль импортирован и выбран. Подключение можно запустить вручную.'
+    Assert-Selection 'статус не проверен'
+    if (Test-Path -LiteralPath $marker) { throw 'Import initiated an unsolicited connect' }
+    Write-Host 'PASS: installed WPF window imported and selected a local profile without connecting'
+
+    Import-ThroughDialog $valid
+    Assert-Feedback 'Профиль с таким именем уже есть. Выберите его или переименуйте файл.'
+    Assert-Selection 'статус не проверен'
+    if (Test-Path -LiteralPath $marker) { throw 'Duplicate import initiated a connect' }
+    Write-Host 'PASS: installed WPF duplicate feedback retained the one selected profile without connecting'
+    Import-ThroughDialog $invalid
+    Assert-Feedback 'Проверьте формат WireGuard и имя файла (1–15 латинских букв, цифр, _ или -).'
+    Assert-Selection 'статус не проверен'
+    if (Test-Path -LiteralPath $marker) { throw 'Malformed import initiated a connect' }
+    Write-Host 'PASS: installed WPF malformed-file feedback omitted input and retained the one selected profile without connecting'
+
+    $connect = Wait-Ui 'enabled explicit Connect button' {
+        $item = Find-Ui $window ([System.Windows.Automation.AutomationElement]::NameProperty) 'Подключить'
+        if ($item -and $item.Current.IsEnabled) { $item }
+    }
+    Invoke-Button $connect
+    Assert-Selection 'интерфейс активен'
+    $null = Wait-Ui 'controller-confirmed active headline' {
+        $headline = Find-Id $window 'VpnHeadline'
+        if ($headline -and $headline.Current.Name -eq 'Интерфейс активен') { $headline }
+    }
+    $requests = @(Get-Content -LiteralPath $marker)
+    if ($requests.Count -ne 1 -or $requests[0] -ne $selection) { throw 'Unexpected simulated connect invocation' }
+    Write-Host 'PASS: installed WPF explicit Connect invoked the selected profile once and displayed confirmed simulated state'
+
+    # From the same installed WPF entry point, exercise only the read-only
+    # guest readiness gate. This disposable job has no prepared Windows VM.
+    Invoke-Button (Find-Id $window 'SpaceNav')
+    $add = Wait-Ui 'enabled AI Space Add app' {
+        $control = Find-Id $window 'SpaceAddApp'
+        if ($control -and $control.Current.IsEnabled) { $control }
+    }
+    Invoke-Button $add
+    $null = Wait-Ui 'AI Space explains unavailable guest' {
+        $label = Find-Id $window 'SpaceAppsStatus'
+        if ($label -and $label.Current.Name -in @('Сначала откройте пространство.',
+            'Нужны средства управления Hyper-V.', 'Гостевая среда пока недоступна.')) { $label }
+    }
+    Write-Host 'PASS: installed AI Space Add app reports unavailable guest without opening a console or launching an app'
+
+} finally {
+    if ($gui -and !$gui.HasExited) {
+        $null = $gui.CloseMainWindow()
+        if (!$gui.WaitForExit(3000)) { $gui.Kill(); $gui.WaitForExit() }
+    }
+    if ($invoker) { $invoker.Dispose() }
+    if ($invokerRunspace) { $invokerRunspace.Dispose() }
+    if ($ownedDriver) {
+        foreach ($file in @('wireguard.exe', 'wg.exe', 'connect.log')) {
+            $fullPath = Join-Path $driver $file
+            if (Test-Path -LiteralPath $fullPath) { Remove-Item -LiteralPath $fullPath -ErrorAction Stop }
+        }
+        [IO.Directory]::Delete($driver)
+    }
+    if (Test-Path -LiteralPath $work) {
+        foreach ($file in @("$selection.conf", 'rejected.conf')) {
+            $fullPath = Join-Path $work $file
+            if (Test-Path -LiteralPath $fullPath) { Remove-Item -LiteralPath $fullPath -ErrorAction Stop }
+        }
+        [IO.Directory]::Delete($work)
+    }
+}
+) {
+        throw 'Missing fixed-format pinned loopback VLESS fixture'
+    }
+    # The app keeps the normal user flow; remove the link from the child GUI environment.
+    Remove-Item Env:NEXUS_UI_FIXTURE_LINK
+    Open-InstalledHub
+    $auth = Wait-Ui 'ordinary authorization' {
+        $element = Find-Id $window 'AuthorizeButton'
+        if ($element -and $element.Current.IsEnabled) { $element }
+    }
+    Invoke-Button $auth
+    Open-SubscriptionInput $link
+    Invoke-SubscriptionButton 'Загрузить серверы'
+    Assert-Feedback 'Подписка сохранена. Подключение ещё не проверено.'
+    $list = Wait-Ui 'one rendered pinned VLESS profile' {
+        $count = Find-Id $window 'NodeCount'
+        $nodes = Find-Id $window 'Nodes'
+        if ($count -and $count.Current.Name -eq '1' -and $nodes -and $nodes.Current.IsEnabled) { $nodes }
+    }
+    $selectionPattern = $list.GetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern)
+    if (@($selectionPattern.Current.GetSelection()).Count -ne 0) { throw 'Import selected a profile automatically' }
+    $row = $list.FindFirst([System.Windows.Automation.TreeScope]::Children,
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::ListItem))
+    if (!$row) { throw 'Pinned local profile did not render' }
+    $row.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+    Send-FixtureSignal 'imported'
+    Wait-FixtureSignal 'allow-connect'
+    $power = Wait-Ui 'installed connect button' {
+        $button = Find-Id $window 'VpnPower'
+        if ($button -and $button.Current.IsEnabled) { $button }
+    }
+    Invoke-Button $power
+    $dialog = Wait-Ui 'normal installed consent dialog' {
+        $candidates = @([VpnHubDialogs]::Inspect($mainHandle, $gui.Id) |
+            Where-Object { ($_.Owned -or $_.OnAppThread) -and $_.Visible -and $_.Dialog })
+        if ($candidates.Count -gt 1) { throw 'Multiple possible VPN dialogs' }
+        if ($candidates.Count -eq 1) {
+            $candidate = [System.Windows.Automation.AutomationElement]::FromHandle($candidates[0].Handle)
+            $prompt = 'Запустить экспериментальный системный VPN через выбранный сервер? Закройте другие VPN и AI Space. При сбое возможен возврат обычной сети: Kill Switch ещё не подтверждён. Проверка узла отправит HTTPS-запрос к gstatic.com.'
+            if (Find-Ui $candidate ([System.Windows.Automation.AutomationElement]::NameProperty) $prompt) { $candidate }
+        }
+    }
+    $dialogHandle = [IntPtr]$dialog.Current.NativeWindowHandle
+    $null = Wait-Ui 'approve ordinary consent on owned fixture' {
+        [VpnHubDialogs]::RespondToVpnConsent($mainHandle, $dialogHandle, $gui.Id, $true)
+    }
+    $null = Wait-Ui 'installed UI reports confirmed Xray TUN' {
+        $h = Find-Id $window 'VpnHeadline'
+        if ($h -and $h.Current.Name -eq 'Xray TUN активен') { $h }
+    }
+    Send-FixtureSignal 'connected'
+    Wait-FixtureSignal 'allow-disconnect'
+    $power = Wait-Ui 'installed disconnect button' {
+        $button = Find-Id $window 'VpnPower'
+        if ($button -and $button.Current.IsEnabled) { $button }
+    }
+    Invoke-Button $power
+    $null = Wait-Ui 'installed UI reports disconnected' {
+        $h = Find-Id $window 'VpnHeadline'
+        if ($h -and $h.Current.Name -eq 'Отключено') { $h }
+    }
+    Send-FixtureSignal 'disconnected'
+    Wait-FixtureSignal 'allow-uninstall'
+}
+if ($env:NEXUS_UI_FIXTURE_STATE) {
+    try { Test-PrivateInstalledTrafficUi }
+    finally {
+        if ($gui -and !$gui.HasExited) {
+            $null = $gui.CloseMainWindow()
+            if (!$gui.WaitForExit(3000)) { $gui.Kill(); $gui.WaitForExit() }
+        }
+    }
+    return
 }
 
 try {
